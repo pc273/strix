@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     name: Build & verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
 
     steps:
@@ -26,12 +26,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required SDK packages
-        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
 
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v4
