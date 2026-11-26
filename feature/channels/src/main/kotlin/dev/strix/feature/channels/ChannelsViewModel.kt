@@ -47,6 +47,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 
 /**
@@ -111,6 +115,7 @@ class ChannelsViewModel
         val cycle = MutableStateFlow(preferences.cycle)
         private var directChoice: Pair<Channel, PlaybackOption>? = null
         private var addonJob: Job? = null
+        private var addonGeneration = 0
         val addonResults = MutableStateFlow<List<Channel>>(emptyList())
         val streamChoices = MutableStateFlow<List<PlaybackOption>>(emptyList())
         val addonBusy = MutableStateFlow(false)
@@ -118,7 +123,23 @@ class ChannelsViewModel
 
         val library = MutableStateFlow(preferences.library)
         private suspend fun lookup(id: String): Channel? = library.value.firstOrNull { it.id.value == id } ?: channelRepository.channelById(ChannelId(id))
-        private suspend fun favouriteChannels(): List<Channel> = favouriteIds.value.mapNotNull { lookup(it) }
+        private var customGroups = preferences.groups
+        private val hideImportedCategories = preferences.hideImportedCategories
+        private fun isCustom(category: String?) = customGroups.any { it.key == category }
+        private fun isSavedGroup(category: String?) = category == FAVOURITES || isCustom(category)
+        // One active group only; invalidate on catalogue refresh, membership or library change.
+        private data class GroupCache(val ids: List<String>, val revision: Int, val library: List<Channel>, val rows: List<Channel>)
+        private var groupCache: GroupCache? = null
+        private suspend fun savedChannels(category: String?): List<Channel> {
+            val ids = if (category == FAVOURITES) favouriteIds.value else customGroups.firstOrNull { it.key == category }?.ids.orEmpty()
+            val revision = catalogueRevision.value
+            val saved = library.value
+            groupCache?.takeIf { it.ids == ids && it.revision == revision && it.library === saved }?.let { return it.rows }
+            val indexed = saved.associateBy { it.id.value }
+            val rows = ids.mapNotNull { indexed[it] ?: channelRepository.channelById(ChannelId(it)) }
+            groupCache = GroupCache(ids, revision, saved, rows)
+            return rows
+        }
         fun saveAddon(channel: Channel, favourite: Boolean) {
             if (!channel.streamUrl.startsWith("addon:")) return
             val next = (library.value + channel).distinctBy { it.id }.take(500)
@@ -135,6 +156,9 @@ class ChannelsViewModel
             preferences.library = library.value
             favouriteIds.value = favouriteIds.value - channel.id.value
             preferences.favourites = favouriteIds.value
+            customGroups = customGroups.map { it.copy(ids = it.ids - channel.id.value) }
+            preferences.groups = customGroups
+            catalogueRevision.value++
         }
         fun playAuto(channel: Channel) {
             stopAddonBrowse()
@@ -158,6 +182,7 @@ class ChannelsViewModel
         fun searchAddons(text: String) {
             if (text.isBlank()) return
             addonJob?.cancel()
+            val generation = ++addonGeneration
             addonResults.value = emptyList()
             streamChoices.value = emptyList()
             addonBusy.value = true
@@ -165,18 +190,30 @@ class ChannelsViewModel
             addonJob = viewModelScope.launch {
                 try {
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
-                    val found = ArrayList<Channel>()
-                    for ((index, url) in config?.addonUrls.orEmpty().withIndex()) {
-                        try { found += addonClient.search(url, index, text.trim()).take(100) }
-                        catch (e: Exception) { if (e is CancellationException) throw e }
+                    val found = linkedMapOf<ChannelId, Channel>()
+                    val gate = Semaphore(2)
+                    coroutineScope {
+                        config?.addonUrls.orEmpty().forEachIndexed { index, url -> launch {
+                            val result = gate.withPermit {
+                                try { addonClient.search(url, index, text.trim()).take(100) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { emptyList() }
+                            }
+                            ensureActive()
+                            if (generation == addonGeneration) {
+                                result.forEach { found[it.id] = it }
+                                addonResults.value = found.values.toList()
+                                if (found.isNotEmpty()) addonMessage.value = "Choose a channel · searching remaining addons"
+                            }
+                        } }
                     }
-                    addonResults.value = found.distinctBy { it.id }
-                    addonMessage.value = if (found.isEmpty()) "No matching live catalogue items" else "Choose a channel"
-                } finally { addonBusy.value = false }
+                    if (generation == addonGeneration) addonMessage.value = if (found.isEmpty()) "No matching live catalogue items" else "Choose a channel"
+                } finally { if (generation == addonGeneration) addonBusy.value = false }
             }
         }
         fun loadStreams(channel: Channel) {
             addonJob?.cancel()
+            val generation = ++addonGeneration
             streamChoices.value = emptyList()
             addonBusy.value = true
             addonMessage.value = "Loading streams…"
@@ -196,10 +233,10 @@ class ChannelsViewModel
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     addonMessage.value = "Could not load streams"
-                } finally { addonBusy.value = false }
+                } finally { if (generation == addonGeneration) addonBusy.value = false }
             }
         }
-        fun stopAddonBrowse() { addonJob?.cancel(); addonBusy.value = false }
+        fun stopAddonBrowse() { addonGeneration++; addonJob?.cancel(); addonBusy.value = false }
         fun focused(): Channel? = focusedChannel.value
         fun playChoice(channel: Channel, option: PlaybackOption) {
             directChoice = channel to option
@@ -212,7 +249,8 @@ class ChannelsViewModel
         fun cycleChannel(forward: Boolean) {
             viewModelScope.launch {
                 val current = focusedChannel.value ?: return@launch
-                val fav = if (selectedCategory.value == FAVOURITES) favouriteChannels() else emptyList()
+                val fav = if (isSavedGroup(selectedCategory.value)) savedChannels(selectedCategory.value) else emptyList()
+                if (isSavedGroup(selectedCategory.value) && fav.isEmpty()) return@launch
                 val target = if (fav.isNotEmpty()) {
                     val pos = fav.indexOfFirst { it.id == current.id }
                     val next = pos + if (forward) 1 else -1
@@ -259,7 +297,7 @@ class ChannelsViewModel
         val categories: StateFlow<List<String>> =
             pagingRepository
                 .categories()
-                .map { labels -> listOf(FAVOURITES) + labels.sortedBy { categoryOrder[it] ?: Int.MAX_VALUE } }
+                .map { labels -> listOf(FAVOURITES) + customGroups.map { it.key } + (if (hideImportedCategories) emptyList() else labels.sortedBy { categoryOrder[it] ?: Int.MAX_VALUE }) }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
         val pagedChannels: Flow<PagingData<Channel>> =
@@ -268,7 +306,7 @@ class ChannelsViewModel
                 selectedCategory, favouriteIds, catalogueRevision, library,
             ) { query, category, _, _, _ -> query to category }
                 .flatMapLatest { (query, category) ->
-                    if (category == FAVOURITES) flow { emit(PagingData.from(favouriteChannels().filter { it.label.contains(query, ignoreCase = true) })) }
+                    if (isSavedGroup(category)) flow { emit(PagingData.from(savedChannels(category).filter { it.label.contains(query, ignoreCase = true) })) }
                     else pagingRepository.pagedChannels(query.ifBlank { null }, category)
                 }.cachedIn(viewModelScope)
 
@@ -294,8 +332,10 @@ class ChannelsViewModel
                 try {
                     highestNumber = channelRepository.channelCount()
                     if (highestNumber == 0) credentialStore.current()?.let { refresh(it) }
-                    val fav = if (preferences.startFavourites) favouriteChannels() else emptyList()
-                    if (fav.isNotEmpty()) selectedCategory.value = FAVOURITES
+                    val startup = preferences.startupGroup?.takeIf { isCustom(it) }
+                        ?: FAVOURITES.takeIf { preferences.startFavourites }
+                    val fav = if (startup != null) savedChannels(startup) else emptyList()
+                    if (fav.isNotEmpty()) selectedCategory.value = startup
                     if (preferences.startupFullscreen) {
                         val saved = preferences.lastId?.let { lookup(it) }
                         val target = if (fav.isNotEmpty()) fav.firstOrNull { it.id == saved?.id } ?: fav.first()
@@ -340,7 +380,7 @@ class ChannelsViewModel
             when (intent) {
                 is ChannelsIntent.SearchChanged -> {
                     query.value = intent.query
-                    if (intent.query.isNotBlank() && selectedCategory.value != FAVOURITES) selectedCategory.value = null
+                    if (intent.query.isNotBlank() && !isSavedGroup(selectedCategory.value)) selectedCategory.value = null
                 }
                 is ChannelsIntent.CategorySelected -> {
                     selectedCategory.value = intent.category
@@ -390,13 +430,13 @@ class ChannelsViewModel
             viewModelScope.launch {
                 val target = channelRepository.channelByNumber(number) ?: return@launch
                 val current = selectedCategory.value
-                val fav = if (current == FAVOURITES) favouriteChannels() else emptyList()
-                val leaveCategory = current != null && if (current == FAVOURITES) fav.none { it.id == target.id } else target.category != current
+                val fav = if (isSavedGroup(current)) savedChannels(current) else emptyList()
+                val leaveCategory = current != null && if (isSavedGroup(current)) fav.none { it.id == target.id } else target.category != current
                 val newCategory = if (leaveCategory) null else current
                 val index =
                     if (newCategory == null) {
                         (target.channelNumber - 1).coerceAtLeast(0)
-                    } else if (newCategory == FAVOURITES) {
+                    } else if (isSavedGroup(newCategory)) {
                         fav.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
                     } else {
                         channelRepository.positionInCategory(newCategory, target.id)

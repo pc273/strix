@@ -41,6 +41,19 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
             value.distinctBy { it.id }.forEach { c -> a.put(org.json.JSONObject().put("id", c.id.value).put("name", c.name).put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
             prefs.edit().putString("library", a.toString()).apply()
         }
+    var groups: List<ChannelGroup>
+        get() = runCatching { ChannelGroups.decode(org.json.JSONArray(prefs.getString("custom_groups", "[]"))) }.getOrDefault(emptyList())
+        set(value) {
+            val encoded = ChannelGroups.encode(value)
+            ChannelGroups.decode(encoded)
+            prefs.edit().putString("custom_groups", encoded.toString()).apply()
+        }
+    var startupGroup: String?
+        get() = prefs.getString("startup_group", null)
+        set(value) { prefs.edit().putString("startup_group", value).apply() }
+    var hideImportedCategories: Boolean
+        get() = prefs.getBoolean("hide_imported_categories", false)
+        set(value) { prefs.edit().putBoolean("hide_imported_categories", value).apply() }
     var epgUrl: String
         get() = prefs.getString("epg_url", "").orEmpty()
         set(value) { prefs.edit().putString("epg_url", value).apply() }

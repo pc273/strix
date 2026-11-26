@@ -2,6 +2,7 @@ package dev.strix.core.data.sync
 
 import dev.strix.core.common.result.StrixResult
 import dev.strix.core.data.TvPreferences
+import dev.strix.core.data.ChannelGroups
 import dev.strix.core.domain.onboarding.CredentialStore
 import dev.strix.core.domain.onboarding.CredentialReceiver
 import dev.strix.core.domain.repository.ChannelRepository
@@ -32,6 +33,7 @@ class ConfigSync @Inject constructor(
                     .put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
             }).put("epg", prefs.epgUrl).put("startupFullscreen", prefs.startupFullscreen)
             .put("startFavourites", prefs.startFavourites).put("cycle", prefs.cycle)
+            .put("hideImportedCategories", prefs.hideImportedCategories).put("groups", ChannelGroups.encode(prefs.groups)).put("startupGroup", prefs.startupGroup.orEmpty())
             .put("autoStream", prefs.autoStream).put("startupChannel", prefs.lastId.orEmpty())
     }
     suspend fun apply(snapshot: JSONObject) = withContext(Dispatchers.IO) { lock.withLock {
@@ -52,6 +54,11 @@ class ConfigSync @Inject constructor(
         val cycle = snapshot.getBoolean("cycle"); val auto = snapshot.getBoolean("autoStream")
         val last = snapshot.getString("startupChannel").takeIf { it.isNotBlank() }
         require(last == null || (last.length <= 4096 && !last.contains('\n')))
+        // V3 peers do not send these fields; preserve local V4 groups in that case.
+        val hideImported = snapshot.optBoolean("hideImportedCategories", prefs.hideImportedCategories)
+        val groups = snapshot.optJSONArray("groups")?.let(ChannelGroups::decode) ?: prefs.groups
+        val startupGroup = if (snapshot.has("startupGroup")) snapshot.getString("startupGroup").takeIf { it.isNotBlank() } else prefs.startupGroup
+        require(startupGroup == null || groups.any { it.key == startupGroup })
         val old = store.current()
         // Preserve device playback tuning on existing target; do not refresh for settings-only changes.
         val target = if (source is StreamSourceConfig.Combined) source.copy(
@@ -60,7 +67,7 @@ class ConfigSync @Inject constructor(
         if (target != old || repository.channelCount() == 0) saveSource(target)
         prefs.library = library; prefs.favourites = favourites; prefs.epgUrl = epg
         prefs.startupFullscreen = full; prefs.startFavourites = fav; prefs.cycle = cycle
-        prefs.autoStream = auto; prefs.lastId = last
+        prefs.autoStream = auto; prefs.lastId = last; prefs.groups = groups; prefs.startupGroup = startupGroup; prefs.hideImportedCategories = hideImported
     } }
     suspend fun saveSource(source: StreamSourceConfig) {
         check(repository.refreshFrom(source) is StrixResult.Success) { "Playlist import failed" }
