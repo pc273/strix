@@ -37,6 +37,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dev.strix.core.data.TvPreferences
+import dev.strix.core.data.AddonFallbackGroups
 import dev.strix.core.data.ChannelSources
 import dev.strix.core.data.ChannelNumbers
 import dev.strix.core.data.sync.ConfigBackup
@@ -599,8 +600,14 @@ class MainActivity : ComponentActivity() {
             }
             val options:((Channel)->Unit)?=if(!selecting && onPick==null){c->cancelTask();channelOptions(c,back,{drawResults()})}else null
             val first=list.firstVisiblePosition; val top=list.getChildAt(0)?.top ?: 0
-            showChannels(list,displayed,selected=if(selecting)selected else null,onOptions=options){c->
-                if(singlePick && onPick!=null){cancelTask();onPick(listOf(c))}
+            val grouped = if(singlePick) AddonFallbackGroups.matches(displayed) else emptyList()
+            val byId = grouped.associateBy { it.first().id }
+            val visible = if(singlePick) grouped.map { entries ->
+                val first = entries.first()
+                first.copy(group = listOfNotNull(first.group, "${entries.size} matching ${if(entries.size==1) "entry" else "entries"}").joinToString(" · "))
+            } else displayed
+            showChannels(list,visible,selected=if(selecting)selected else null,onOptions=options){c->
+                if(singlePick && onPick!=null){cancelTask();onPick(byId[c.id].orEmpty())}
                 else if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);drawResults()}
                 else{cancelTask();play(c,false,back)}
             }
@@ -630,7 +637,7 @@ class MainActivity : ComponentActivity() {
                         if(result.isNotEmpty()) searchCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime(),result)
                         result.forEach { found[it.id]=it }; done++
                         displayed=found.values.toList();drawResults()
-                        status.text="${found.size} results · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep) " · Try deep search" else ""
+                        status.text=(if(singlePick) "${list.count} source groups · ${found.size} entries" else "${found.size} results") + " · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep) " · Try deep search" else ""
                     } }
                 }
             }
@@ -674,20 +681,27 @@ class MainActivity : ComponentActivity() {
         }
         button(body,"Find channel"){load()};body.addView(list,LinearLayout.LayoutParams(-1,0,1f));load()
     }
-    private fun addSource(anchor:Channel, source:Channel, returnTo:()->Unit){
-        val old=prefs.sourceGroups;val a=anchor.id.value;val b=source.id.value
-        val ids=((old[a]?:listOf(a))+(old[b]?:listOf(b))).distinct()
-        if(a==b || ids.size==(old[a]?:listOf(a)).size){notifyUser("Source already included");return}
-        val updated=(old-b)+(a to ids)
-        val library=(prefs.library+listOf(anchor,source).filter{it.id.value.startsWith("addon:")}).distinctBy{it.id}
+    private fun addSource(anchor:Channel, source:Channel, returnTo:()->Unit) = addSources(anchor,listOf(source),returnTo)
+    private fun addSources(anchor:Channel, sources:List<Channel>, returnTo:()->Unit){
+        val old=prefs.sourceGroups;val a=anchor.id.value
+        val current=old[a]?:listOf(a)
+        val added=sources.distinctBy{it.id}.filterNot{it.id.value in current}
+        if(added.isEmpty()){notifyUser("Source already included");return}
+        val incoming=added.map{it.id.value}.toSet()
+        val replaced=added.flatMap{old[it.id.value]?:listOf(it.id.value)}.distinct()
+        val library=(prefs.library+(listOf(anchor)+added).filter{it.id.value.startsWith("addon:")}).distinctBy{it.id}
+        val ids=AddonFallbackGroups.saved((current+replaced).distinct(),a,library.associateBy{it.id.value}).flatten()
+        val updated=(old-incoming)+(a to ids)
         if(runCatching{ChannelSources.validate(updated);require(library.size<=500)}.isFailure){notifyUser("Source is merged elsewhere or source limit reached");return}
-        AlertDialog.Builder(this).setTitle("Add ${source.label} as fallback?").setMessage("Only combine the same channel and language. ${anchor.label} retains its group entry and number. Existing group memberships for the fallback will move to the primary channel.")
+        val name=added.first().group?.takeIf{added.first().id.value.startsWith("addon:")}?:added.first().label
+        AlertDialog.Builder(this).setTitle("Add $name as fallback?").setMessage("${added.joinToString("\n"){it.label}}\n\nOnly combine the same channel and language. ${anchor.label} retains its group entry and number. Existing fallback group memberships move to the primary channel.")
             .setNegativeButton("Cancel",null).setPositiveButton("Add source"){_,_->
-                val replaced=old[b]?:listOf(b)
                 fun remap(values:List<String>)=values.map{if(it in replaced)a else it}.distinct()
                 prefs.library=library;prefs.sourceGroups=updated
-                val numbers=prefs.channelNumbers;val oldKey=ChannelNumbers.key(source);val anchorKey=ChannelNumbers.key(anchor)
-                if(oldKey!=anchorKey && oldKey in numbers){val n=numbers.getValue(oldKey);prefs.channelNumbers=(numbers-oldKey).let{if(anchorKey in it)it else it+(anchorKey to n)}}
+                val numbers=prefs.channelNumbers;val anchorKey=ChannelNumbers.key(anchor)
+                val keys=(added.map(ChannelNumbers::key)+replaced.filter{it.startsWith("addon:")}.map{"i:$it"}).toSet()-anchorKey
+                val inherited=keys.firstNotNullOfOrNull{numbers[it]}
+                prefs.channelNumbers=(numbers-keys).let{if(anchorKey in it || inherited==null || prefs.numbered(anchor).remoteNumber>0)it else it+(anchorKey to inherited)}
                 prefs.favourites=remap(prefs.favourites);prefs.groups=prefs.groups.map{it.copy(ids=remap(it.ids))}
                 if(prefs.lastId?.let{it in replaced}==true)prefs.lastId=a
                 returnTo()
@@ -696,13 +710,14 @@ class MainActivity : ComponentActivity() {
     private fun sourcePicker(c:Channel,returnTo:()->Unit){
         val body=screen("sourcePicker","Add source · ${c.label}",false);backAction=returnTo
         val q=field(body,"Search saved channels",c.label);val list=ListView(this)
-        fun pick(source:Channel){addSource(c,source,returnTo)}
         fun load(){hideKeyboard(q);task("Finding channels…"){
             val query=q.text.toString().trim();val excluded=(prefs.sourceGroups[c.id.value]?:listOf(c.id.value)).toSet()
             val rows=(repository.observeChannels(query.takeIf{it.isNotBlank()}).first()+prefs.library.filter{query.isBlank()||it.label.contains(query,true)}).distinctBy{it.id}.filterNot{it.id.value in excluded}
-            showChannels(list,rows){pick(it)};status.text="${rows.size} candidates · select a matching channel"
+            val grouped=AddonFallbackGroups.matches(rows);val byId=grouped.associateBy{it.first().id}
+            val visible=grouped.map{entries->val first=entries.first();if(entries.size==1)first else first.copy(group="${first.group?:"Addon"} · ${entries.size} matching entries")}
+            showChannels(list,visible){addSources(c,byId[it.id].orEmpty(),returnTo)};status.text="${grouped.size} candidates · select a matching channel"
         }}
-        val row=actionRow(body);smallAction(row,"Search"){load()};smallAction(row,"Discover addons"){addonSearch(initialQuery=q.text.toString(),repeatSearch=q.text.isNotBlank(),pickTitle="Find fallback source",pickReturn={sourcePicker(c,returnTo)},singlePick=true,onPick={it.firstOrNull()?.let(::pick)})}
+        val row=actionRow(body);smallAction(row,"Search"){load()};smallAction(row,"Discover addons"){addonSearch(initialQuery=q.text.toString(),repeatSearch=q.text.isNotBlank(),pickTitle="Find fallback source",pickReturn={sourcePicker(c,returnTo)},singlePick=true,onPick={addSources(c,it,returnTo)})}
         body.addView(list,LinearLayout.LayoutParams(-1,0,1f));q.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){load();true}else false};load()
     }
     private fun sourceEditor(c:Channel,returnTo:()->Unit){
@@ -714,14 +729,21 @@ class MainActivity : ComponentActivity() {
             val anchor=c.id.value;val ids=prefs.sourceGroups[anchor]?:listOf(anchor)
             val rows=(groupChannels(ids)+c).associateBy{it.id.value}
             fun save(next:List<String>){prefs.sourceGroups=if(next.size<2)prefs.sourceGroups-anchor else prefs.sourceGroups+(anchor to next);sourceEditor(c,returnTo)}
-            ids.forEachIndexed{i,id ->
-                val channel=rows[id];val provider=channel?.streamUrl?.let{if(it.startsWith("addon:"))"Addon" else runCatching{java.net.URI(it).host}.getOrNull()?:"IPTV"}?:"Unavailable"
-                body.addView(TextView(this@MainActivity).apply{setTextColor(Color.WHITE);text="${i+1}. ${channel?.label?:"Unavailable channel"} · $provider";setPadding(0,dp(12),0,dp(4))})
+            val grouped=AddonFallbackGroups.saved(ids,anchor,rows)
+            grouped.forEachIndexed{i,members ->
+                val channels=members.mapNotNull{rows[it]}
+                val channel=channels.firstOrNull();val provider=channel?.let{if(it.streamUrl.startsWith("addon:"))it.group?:"Addon" else runCatching{java.net.URI(it.streamUrl).host}.getOrNull()?:"IPTV"}?:"Unavailable"
+                val title=if(members.size>1)"$provider · ${members.size} entries" else "${channel?.label?:"Unavailable channel"} · $provider"
+                body.addView(TextView(this@MainActivity).apply{setTextColor(Color.WHITE);text="${i+1}. $title";setPadding(0,dp(12),0,dp(4))})
                 val row=actionRow(body)
-                if(i>0)smallAction(row,"↑ Up"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i-1);save(next)}
-                if(i<ids.lastIndex)smallAction(row,"↓ Down"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i+1);save(next)}
-                if(channel!=null)smallAction(row,"Streams"){streamDialog(channel,false,onlyReference=channel.streamUrl){choice->play(c,false,{sourceEditor(c,returnTo)},choice)}}
-                if(id!=anchor)smallAction(row,"Remove"){AlertDialog.Builder(this@MainActivity).setMessage("Remove this fallback source?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->save(ids-id)}.show()}
+                fun move(to:Int){val next=grouped.toMutableList();java.util.Collections.swap(next,i,to);save(next.flatten())}
+                if(i>0)smallAction(row,"↑ Up"){move(i-1)}
+                if(i<grouped.lastIndex)smallAction(row,"↓ Down"){move(i+1)}
+                if(members.size>1)smallAction(row,"Entries"){AlertDialog.Builder(this@MainActivity).setTitle(provider).setItems(channels.map{it.label}.toTypedArray()){_,index->
+                    val entry=channels[index];streamDialog(entry,false,onlyReference=entry.streamUrl){choice->play(c,false,{sourceEditor(c,returnTo)},choice)}
+                }.setNegativeButton("Close",null).show()}
+                if(channel!=null)smallAction(row,"Streams"){streamDialog(channel,false,onlyReferences=channels.map{it.streamUrl}){choice->play(c,false,{sourceEditor(c,returnTo)},choice)}}
+                if(anchor !in members)smallAction(row,"Remove"){AlertDialog.Builder(this@MainActivity).setMessage("Remove this fallback source and its ${members.size} matching entries?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->save(ids-members.toSet())}.show()}
             }
             status.text="Top source first, unless last-working preference is enabled. Playlist variants and matching addon links may also be tried."
         }
@@ -847,7 +869,7 @@ class MainActivity : ComponentActivity() {
             if(ChannelSources.allowed(ref,urls,prefs.disabledAddons,addons))addons.streams(ref,urls,allowMetadataFallback=!vod)else emptyList()
         }else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
     }
-    private fun streamDialog(c:Channel,vod:Boolean,onlyReference:String?=null,onPick:(StreamChoice)->Unit){
+    private fun streamDialog(c:Channel,vod:Boolean,onlyReference:String?=null,onlyReferences:List<String>?=null,onPick:(StreamChoice)->Unit){
         streamPickerDialog?.dismiss();streamJob?.cancel();controlsHideJob?.cancel()
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
         val message=TextView(this).apply{text="Finding streams…";setTextColor(muted)};content.addView(message)
@@ -861,7 +883,7 @@ class MainActivity : ComponentActivity() {
         streamPickerDialog=dialog;dialog.show()
         streamJob=lifecycleScope.launch{
             try{
-                val refs=onlyReference?.let{listOf(it)}?:playerRefs(c,vod)
+                val refs=onlyReferences?:onlyReference?.let{listOf(it)}?:playerRefs(c,vod)
                 for((index,ref) in refs.withIndex()){
                     val options=try{resolveOptions(ref,vod).distinctBy{it.url to it.headers}.take(12)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
                     currentCoroutineContext().ensureActive()

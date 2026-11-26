@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "dev.strix.mobile"
-    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 7; versionName = "0.7.2-dev" }
+    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 8; versionName = "0.7.3-dev" }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
 }
 dependencies {
