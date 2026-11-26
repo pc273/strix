@@ -61,6 +61,17 @@ class OnboardingServer(
     private fun parseSource(params: Map<String, String>): StreamSourceConfig? =
         when (params["type"]) {
             "m3u" -> params["url"]?.takeIf { it.isNotBlank() }?.let(StreamSourceConfig::M3u)
+            "combined" -> {
+                val playlists = urls(params["playlists"], 4)
+                val addons = urls(params["addons"], 8)
+                if (playlists == null || addons == null || (playlists.isEmpty() && addons.isEmpty()) ||
+                    addons.any { !it.substringBefore('?').endsWith("/manifest.json") }
+                ) null else StreamSourceConfig.Combined(
+                    playlists, addons,
+                    params["buffer"]?.toIntOrNull()?.takeIf { it in listOf(5, 10, 20) } ?: 10,
+                    params["lowRam"] != "false",
+                )
+            }
             "xtream" -> {
                 val host = params["host"]?.takeIf { it.isNotBlank() }
                 val user = params["username"]?.takeIf { it.isNotBlank() }
@@ -73,6 +84,12 @@ class OnboardingServer(
             }
             else -> null
         }
+
+    private fun urls(raw: String?, limit: Int): List<String>? {
+        val values = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (values.size > limit || values.any { !it.startsWith("https://") && !it.startsWith("http://") }) return null
+        return values
+    }
 
     private fun text(
         status: Response.Status,

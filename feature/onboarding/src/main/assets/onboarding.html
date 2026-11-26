@@ -20,7 +20,7 @@
     .tab { flex: 1; padding: 10px; text-align: center; border-radius: 10px; background: #22222c; color: #b6b6c2; cursor: pointer; user-select: none; }
     .tab.active { background: #6c8cff; color: #0b0b0f; font-weight: 600; }
     label { display: block; font-size: 13px; color: #b6b6c2; margin: 14px 0 6px; }
-    input {
+    input, textarea, select {
       width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid #3a3a47;
       background: #0b0b0f; color: #ececf1; font-size: 16px;
     }
@@ -44,6 +44,7 @@
     <div class="tabs">
       <div class="tab active" data-mode="m3u" id="tab-m3u">M3U playlist</div>
       <div class="tab" data-mode="xtream" id="tab-xtream">Xtream Codes</div>
+      <div class="tab" data-mode="combined" id="tab-combined">Nuvio Addons + M3U</div>
     </div>
 
     <form id="form">
@@ -63,6 +64,16 @@
         <input type="password" name="password" id="password" autocomplete="current-password" />
       </div>
 
+      <div id="fields-combined" class="hidden">
+        <label for="playlists">M3U playlist URLs (optional, one per line; primary first)</label>
+        <textarea id="playlists" rows="3" placeholder="https://example.org/playlist.m3u"></textarea>
+        <label for="addons">Nuvio addon manifest URLs (optional, one per line)</label>
+        <textarea id="addons" rows="5" placeholder="https://example.org/manifest.json"></textarea>
+        <label for="buffer">Adaptive live buffer</label>
+        <select id="buffer"><option value="5">Fast (5 seconds)</option><option value="10" selected>Balanced (10 seconds)</option><option value="20">Stable (20 seconds)</option></select>
+        <label for="lowRam">Low RAM mode</label>
+        <select id="lowRam"><option value="true" selected>On (recommended for TV boxes)</option><option value="false">Off</option></select>
+      </div>
       <button type="submit" id="submit">Connect</button>
       <div class="status" id="status"></div>
     </form>
@@ -79,9 +90,12 @@
       document.getElementById('tab-xtream').classList.toggle('active', next === 'xtream');
       document.getElementById('fields-m3u').classList.toggle('hidden', next !== 'm3u');
       document.getElementById('fields-xtream').classList.toggle('hidden', next !== 'xtream');
+      document.getElementById('tab-combined').classList.toggle('active', next === 'combined');
+      document.getElementById('fields-combined').classList.toggle('hidden', next !== 'combined');
     }
     document.getElementById('tab-m3u').onclick = function () { setMode('m3u'); };
     document.getElementById('tab-xtream').onclick = function () { setMode('xtream'); };
+    document.getElementById('tab-combined').onclick = function () { setMode('combined'); };
 
     document.getElementById('form').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -96,6 +110,8 @@
       data.set('t', token);
       if (mode === 'm3u') {
         data.set('url', document.getElementById('url').value.trim());
+      } else if (mode === 'combined') {
+        ['playlists', 'addons', 'buffer', 'lowRam'].forEach(function (key) { data.set(key, document.getElementById(key).value.trim()); });
       } else {
         data.set('host', document.getElementById('host').value.trim());
         data.set('username', document.getElementById('username').value.trim());

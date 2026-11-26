@@ -85,16 +85,16 @@ class OnboardingViewModel
         private fun onCredentials(source: StreamSourceConfig) {
             viewModelScope.launch {
                 mutableUiState.update { it.copy(phase = OnboardingPhase.Importing, messageRes = null) }
-                when (credentialReceiver.receive(source)) {
-                    is StrixResult.Failure -> {
-                        fail(R.string.onboarding_error_save)
-                        return@launch
-                    }
-                    is StrixResult.Success -> Unit
-                }
                 when (val refreshed = channelRepository.refreshFrom(source)) {
                     is StrixResult.Failure -> fail(R.string.onboarding_error_load)
                     is StrixResult.Success -> {
+                        when (credentialReceiver.receive(source)) {
+                            is StrixResult.Failure -> {
+                                fail(R.string.onboarding_error_save)
+                                return@launch
+                            }
+                            is StrixResult.Success -> Unit
+                        }
                         mutableUiState.value =
                             OnboardingUiState(
                                 phase = OnboardingPhase.Done,
