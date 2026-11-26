@@ -126,6 +126,12 @@ interface ChannelDao {
         channelId: String,
     ): Int
 
+    @Query("SELECT * FROM channels WHERE channelNumber > 0 AND isPrimary = 1 ORDER BY channelNumber ASC LIMIT 1")
+    suspend fun firstNumbered(): ChannelEntity?
+
+    @Query("SELECT * FROM channels WHERE channelNumber > 0 AND isPrimary = 1 ORDER BY channelNumber DESC LIMIT 1")
+    suspend fun lastNumbered(): ChannelEntity?
+
     /** A live sibling of the same logical channel that has a provider EPG id. */
     @Query(
         "SELECT * FROM channels WHERE epgBaseKey = :epgBaseKey " +

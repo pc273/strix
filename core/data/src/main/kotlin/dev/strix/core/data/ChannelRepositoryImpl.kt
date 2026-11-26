@@ -155,6 +155,9 @@ class ChannelRepositoryImpl
             id: ChannelId,
         ): Int = withContext(dispatchers.io) { dao.positionInCategory(category, id.value) }
 
+        override suspend fun firstChannel(): Channel? = withContext(dispatchers.io) { dao.firstNumbered()?.toDomain() }
+        override suspend fun lastChannel(): Channel? = withContext(dispatchers.io) { dao.lastNumbered()?.toDomain() }
+
         override fun categories(): Flow<List<String>> = dao.observeCategories()
 
         override suspend fun refreshFrom(source: StreamSourceConfig): StrixResult<Int> =
@@ -170,7 +173,7 @@ class ChannelRepositoryImpl
         private suspend fun importCombined(config: StreamSourceConfig.Combined): StrixResult<Int> =
             try {
                 val categories = categoryMap()
-                val addonChannels = config.addonUrls.flatMapIndexed { index, url ->
+                val addonChannels = (if (config.playlistUrls.isEmpty()) config.addonUrls else emptyList()).flatMapIndexed { index, url ->
                     try { addonClient.channels(url, index) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }

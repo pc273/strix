@@ -23,6 +23,9 @@ interface ChannelPagingRepository {
         category: String? = null,
     ): Flow<PagingData<Channel>>
 
+    suspend fun firstChannel(): Channel? = null
+    suspend fun lastChannel(): Channel? = null
+
     /** Distinct category names for the filter rail. */
     fun categories(): Flow<List<String>>
 }
