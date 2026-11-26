@@ -8,7 +8,26 @@ plugins {
 
 val strixVersion = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
 
+// Official releases use the persistent key injected only for the signing build.
+val signingPath = providers.environmentVariable("STRIX_KEYSTORE_PATH").orNull
+val signingPassword = providers.environmentVariable("STRIX_KEYSTORE_PASSWORD").orNull
+val signingRequired = providers.environmentVariable("STRIX_SIGNING_REQUIRED").orNull == "true"
+val persistentSigning = !signingPath.isNullOrBlank() && !signingPassword.isNullOrBlank()
+require(persistentSigning || (!signingRequired && signingPath == null && signingPassword == null)) {
+    "Permanent Strix signing credentials are missing or incomplete"
+}
+
 android {
+    if (persistentSigning) {
+        signingConfigs.create("persistentRelease") {
+            storeFile = file(requireNotNull(signingPath))
+            storeType = "PKCS12"
+            storePassword = signingPassword
+            keyAlias = "strix"
+            keyPassword = signingPassword
+        }
+    }
+
     namespace = "dev.strix"
 
     defaultConfig {
@@ -19,10 +38,8 @@ android {
 
     buildTypes {
         release {
-            // Local-testing convenience: sign the optimized (R8 full-mode) release build
-            // with the debug key so it installs on the TV. Swap for a real upload key
-            // before publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            // Debug signing remains available for local/test-only builds.
+            signingConfig = signingConfigs.getByName(if (persistentSigning) "persistentRelease" else "debug")
         }
     }
 }
