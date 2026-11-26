@@ -36,12 +36,18 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
                     o.optString("logo").takeIf { it.isNotBlank() }, o.optString("group"))
             }
         }.getOrDefault(emptyList())
-        set(value) {
-            val a = org.json.JSONArray()
-            val channels = value.distinctBy { it.id }; require(channels.size <= 500)
-            channels.forEach { c -> a.put(org.json.JSONObject().put("id", c.id.value).put("name", c.name).put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
-            prefs.edit().putString("library", a.toString()).apply()
-        }
+        set(value) { prefs.edit().putString("library", encodeLibrary(value)).apply() }
+    private fun encodeLibrary(value: List<dev.strix.core.model.Channel>): String {
+        val a = org.json.JSONArray()
+        val channels = value.distinctBy { it.id }; require(channels.size <= 500)
+        channels.forEach { c -> a.put(org.json.JSONObject().put("id", c.id.value).put("name", c.name).put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
+        return a.toString()
+    }
+    fun saveSourcesAndLibrary(groups: Map<String,List<String>>, library: List<dev.strix.core.model.Channel>) {
+        val encoded = ChannelSources.encode(groups).toString()
+        val saved = encodeLibrary(library)
+        prefs.edit().putString("source_groups", encoded).putString("library", saved).apply()
+    }
     var groups: List<ChannelGroup>
         get() = runCatching { ChannelGroups.decode(org.json.JSONArray(prefs.getString("custom_groups", "[]"))) }.getOrDefault(emptyList())
         set(value) {

@@ -108,6 +108,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 item { GlassButton("Change source", onSource) }
             }
             "Settings" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Text("Strix TV · v${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", color = StrixPalette.Muted) }
                 item { GlassButton("Direct fullscreen startup: ${if (fullscreen) "On" else "Off"}", { fullscreen = !fullscreen; vm.preferences.startupFullscreen = fullscreen }) }
                 item { GlassButton("Start in favourites: ${if (startFav) "On" else "Off"}", { startFav = !startFav; vm.preferences.startFavourites = startFav }) }
                 item { GlassButton("Cycle channel navigation: ${if (cycle) "On" else "Off"}", { vm.setCycle(!cycle) }) }
