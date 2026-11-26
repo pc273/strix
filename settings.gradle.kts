@@ -40,3 +40,5 @@ include(":core:designsystem")
 include(":feature:channels")
 include(":feature:onboarding")
 include(":feature:epg")
+
+include(":app-mobile")
