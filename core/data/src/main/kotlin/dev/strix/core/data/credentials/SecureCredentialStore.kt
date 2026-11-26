@@ -59,6 +59,13 @@ class SecureCredentialStore
                                     putString(KEY_TYPE, TYPE_M3U)
                                     putString(KEY_URL, source.url)
                                 }
+                                is StreamSourceConfig.Combined -> {
+                                    putString(KEY_TYPE, TYPE_COMBINED)
+                                    putString(KEY_URL, source.playlistUrls.joinToString("\n"))
+                                    putString(KEY_ADDONS, source.addonUrls.joinToString("\n"))
+                                    putInt(KEY_BUFFER, source.bufferSeconds)
+                                    putBoolean(KEY_LOW_RAM, source.lowRam)
+                                }
                                 is StreamSourceConfig.Xtream -> {
                                     putString(KEY_TYPE, TYPE_XTREAM)
                                     putString(KEY_HOST, source.host)
@@ -78,6 +85,12 @@ class SecureCredentialStore
             withContext(Dispatchers.IO) {
                 when (prefs.getString(KEY_TYPE, null)) {
                     TYPE_M3U -> prefs.getString(KEY_URL, null)?.let(StreamSourceConfig::M3u)
+                    TYPE_COMBINED -> StreamSourceConfig.Combined(
+                        prefs.getString(KEY_URL, "").orEmpty().lines().filter { it.isNotBlank() },
+                        prefs.getString(KEY_ADDONS, "").orEmpty().lines().filter { it.isNotBlank() },
+                        prefs.getInt(KEY_BUFFER, 10),
+                        prefs.getBoolean(KEY_LOW_RAM, true),
+                    )
                     TYPE_XTREAM -> {
                         val host = prefs.getString(KEY_HOST, null)
                         val user = prefs.getString(KEY_USER, null)
@@ -99,6 +112,10 @@ class SecureCredentialStore
             const val KEY_HOST = "host"
             const val KEY_USER = "user"
             const val KEY_PASS = "pass"
+            const val TYPE_COMBINED = "combined"
+            const val KEY_ADDONS = "addons"
+            const val KEY_BUFFER = "buffer_seconds"
+            const val KEY_LOW_RAM = "low_ram"
             const val TYPE_M3U = "m3u"
             const val TYPE_XTREAM = "xtream"
         }

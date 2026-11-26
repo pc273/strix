@@ -28,7 +28,7 @@ class PlaylistImporterTest {
     fun `chunks the sequence into fixed-size batches and reports the total`() =
         runTest {
             val sink = RecordingSink()
-            val total = PlaylistImporter(batchSize = 100).import(channels(250), sink.sink)
+            val total = PlaylistImporter(batchSize = 100).import(channels(250), sink = sink.sink)
 
             assertThat(total).isEqualTo(250)
             assertThat(sink.batches.map { it.size }).containsExactly(100, 100, 50).inOrder()
@@ -39,7 +39,7 @@ class PlaylistImporterTest {
     fun `assigns a contiguous sortIndex in playlist order`() =
         runTest {
             val sink = RecordingSink()
-            PlaylistImporter(batchSize = 10).import(channels(25), sink.sink)
+            PlaylistImporter(batchSize = 10).import(channels(25), sink = sink.sink)
 
             val sortIndices = sink.allChannels.map { it.sortIndex }
             assertThat(sortIndices).isEqualTo((0 until 25).toList())
@@ -49,7 +49,7 @@ class PlaylistImporterTest {
     fun `emits a single trailing batch when smaller than batchSize`() =
         runTest {
             val sink = RecordingSink()
-            val total = PlaylistImporter(batchSize = 500).import(channels(3), sink.sink)
+            val total = PlaylistImporter(batchSize = 500).import(channels(3), sink = sink.sink)
 
             assertThat(total).isEqualTo(3)
             assertThat(sink.batches).hasSize(1)
@@ -60,11 +60,19 @@ class PlaylistImporterTest {
     fun `writes nothing for an empty playlist`() =
         runTest {
             val sink = RecordingSink()
-            val total = PlaylistImporter().import(emptySequence(), sink.sink)
+            val total = PlaylistImporter().import(emptySequence(), sink = sink.sink)
 
             assertThat(total).isEqualTo(0)
             assertThat(sink.batches).isEmpty()
         }
+
+    @Test
+    fun `appends a second source without resetting sort order`() = runTest {
+        val sink = RecordingSink()
+        val count = PlaylistImporter(batchSize = 2).import(channels(3), startIndex = 54, sink = sink.sink)
+        assertThat(count).isEqualTo(3)
+        assertThat(sink.allChannels.map { it.sortIndex }).containsExactly(54, 55, 56).inOrder()
+    }
 
     @Test
     fun `rejects a non-positive batch size`() {

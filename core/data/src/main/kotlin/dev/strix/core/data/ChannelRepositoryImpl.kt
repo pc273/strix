@@ -1,5 +1,6 @@
 package dev.strix.core.data
 
+import androidx.room.withTransaction
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -20,6 +21,8 @@ import dev.strix.core.model.StreamSourceConfig
 import dev.strix.core.model.epg.normalizeEpgId
 import dev.strix.core.model.isSeparatorChannel
 import dev.strix.core.network.catalog.IptvOrgClient
+import dev.strix.core.network.addon.AddonClient
+import java.security.MessageDigest
 import dev.strix.core.network.playlist.M3uParser
 import dev.strix.core.network.resilience.retryWithBackoff
 import dev.strix.core.network.xtream.XtreamClient
@@ -53,6 +56,7 @@ class ChannelRepositoryImpl
         private val okHttpClient: OkHttpClient,
         private val xtreamClient: XtreamClient,
         private val iptvOrgClient: IptvOrgClient,
+        private val addonClient: AddonClient,
         private val dispatchers: DispatcherProvider,
     ) : ChannelRepository,
         ChannelPagingRepository {
@@ -158,7 +162,53 @@ class ChannelRepositoryImpl
                 when (source) {
                     is StreamSourceConfig.M3u -> importM3u(source.url)
                     is StreamSourceConfig.Xtream -> importXtream(source)
+                    is StreamSourceConfig.Combined -> importCombined(source)
                 }
+            }
+
+        /** Import all requested sources atomically; a failed fetch leaves the old catalogue intact. */
+        private suspend fun importCombined(config: StreamSourceConfig.Combined): StrixResult<Int> =
+            try {
+                val categories = categoryMap()
+                val addonChannels = config.addonUrls.flatMapIndexed { index, url ->
+                    try { addonClient.channels(url, index) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { emptyList() }
+                }
+                database.withTransaction {
+                    dao.clearChannels()
+                    dao.clearFts()
+                    var count = 0
+                    for ((sourceIndex, url) in config.playlistUrls.withIndex()) {
+                        okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                            if (!response.isSuccessful) throw IOException("Playlist HTTP ${response.code}")
+                            val body = response.body ?: throw IOException("Empty playlist")
+                            body.charStream().buffered().useLines { lines ->
+                                val channels = parser.parse(lines)
+                                    .filterNot { isSeparatorChannel(it.name, it.streamUrl) }
+                                    .map { channel ->
+                                        // EPG identity stays intact; unique row ID preserves URL variants.
+                                        val hash = MessageDigest.getInstance("SHA-256")
+                                            .digest(channel.streamUrl.toByteArray()).take(12)
+                                            .joinToString("") { "%02x".format(it.toInt() and 255) }
+                                        channel.copy(id = ChannelId("m3u:$sourceIndex:${channel.id.value}:$hash"))
+                                            .categorized(categories)
+                                    }
+                                count += importer.import(channels, startIndex = count) { batch, fts -> dao.insertBatch(batch, fts) }
+                            }
+                        }
+                    }
+                    count += importer.import(addonChannels.asSequence(), startIndex = count) { batch, fts -> dao.insertBatch(batch, fts) }
+                    if (count == 0) throw IOException("No compatible Live TV channels")
+                    // Keep primary playlist first so addon categories do not displace its numbers.
+                    dao.finalizeGroupsInPlaylistOrder()
+                    count
+                }.asSuccess()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Do not expose configured manifest URLs or tokens in errors.
+                StrixError.Network(message = "Could not refresh one or more sources", cause = null).asFailure()
             }
 
         private suspend fun importM3u(url: String): StrixResult<Int> =

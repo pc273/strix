@@ -20,6 +20,7 @@ dependencies {
 
     implementation(libs.paging.runtime)
     implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
     implementation(libs.okhttp)
     implementation(libs.androidx.security.crypto)
     implementation(libs.kotlinx.coroutines.android)

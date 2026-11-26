@@ -62,6 +62,8 @@ interface ChannelDao {
     @Query(
         "SELECT * FROM channels WHERE baseKey = " +
             "(SELECT baseKey FROM channels WHERE channelId = :channelId) " +
+            "OR (epgBaseKey != 'n:' AND epgBaseKey = (SELECT epgBaseKey FROM channels WHERE channelId = :channelId) " +
+            "AND timeshift = (SELECT timeshift FROM channels WHERE channelId = :channelId)) " +
             "ORDER BY qualityRank ASC, sortIndex ASC",
     )
     suspend fun variantsOf(channelId: String): List<ChannelEntity>
@@ -105,7 +107,9 @@ interface ChannelDao {
     suspend fun findByChannelId(channelId: String): ChannelEntity?
 
     /** The channel with a given fixed keypad number (see [channelNumbersInOrder]). */
-    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber = :number LIMIT 1")
+    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND " +
+        "(( (channelId LIKE 'm3u:%' OR channelId LIKE 'addon:%') AND number = :number) OR " +
+        "(channelId NOT LIKE 'm3u:%' AND channelId NOT LIKE 'addon:%' AND channelNumber = :number)) LIMIT 1")
     suspend fun findByNumber(number: Int): ChannelEntity?
 
     /**
@@ -209,6 +213,38 @@ interface ChannelDao {
         for (channelId in channelNumbersInOrder()) {
             setChannelNumber(channelId, number)
             number++
+        }
+    }
+
+    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND category != 'Adulte' ORDER BY sortIndex ASC")
+    suspend fun playlistRowsInOrder(): List<ChannelEntity>
+
+    @Query("UPDATE channels SET number = :remoteNumber WHERE channelId = :channelId")
+    suspend fun setRemoteNumber(channelId: String, remoteNumber: Int)
+
+    @Transaction
+    suspend fun finalizeGroupsInPlaylistOrder() {
+        clearPrimaryFlags()
+        markPrimaries()
+        val rows = playlistRowsInOrder()
+        val used = HashSet<Int>()
+        val explicit = HashMap<String, Int>()
+        for (row in rows) {
+            val preferred = row.number
+            if (row.channelId.startsWith("m3u:0:") && preferred != null && preferred in 1..99999 && used.add(preferred)) {
+                explicit[row.channelId] = preferred
+            }
+        }
+        var next = (used.maxOrNull() ?: 0) + 1
+        for ((index, row) in rows.withIndex()) {
+            setChannelNumber(row.channelId, index + 1) // dense paging index
+            val remote = explicit[row.channelId] ?: run {
+                if (next > 99999) next = 1
+                while (next in used && next <= 99999) next++
+                check(next <= 99999) { "Too many numbered channels" }
+                next.also { used.add(it); next++ }
+            }
+            setRemoteNumber(row.channelId, remote)
         }
     }
 

@@ -37,4 +37,7 @@ data class Channel(
 ) {
     /** The label to render in lists: [displayName] when present, otherwise [name]. */
     val label: String get() = displayName.ifBlank { name }
+
+    /** Remote number is separate from the dense paging index for combined sources. */
+    val remoteNumber: Int get() = if (id.value.startsWith("m3u:") || id.value.startsWith("addon:")) number ?: channelNumber else channelNumber
 }

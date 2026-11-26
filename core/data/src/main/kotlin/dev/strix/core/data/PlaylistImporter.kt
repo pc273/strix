@@ -25,9 +25,10 @@ class PlaylistImporter(
     /** @return total number of channels written. */
     suspend fun import(
         channels: Sequence<Channel>,
+        startIndex: Int = 0,
         sink: suspend (channels: List<ChannelEntity>, fts: List<ChannelFtsEntity>) -> Unit,
     ): Int {
-        var index = 0
+        var index = startIndex
         val channelBatch = ArrayList<ChannelEntity>(batchSize)
         val ftsBatch = ArrayList<ChannelFtsEntity>(batchSize)
 
@@ -44,7 +45,7 @@ class PlaylistImporter(
         if (channelBatch.isNotEmpty()) {
             sink(channelBatch.toList(), ftsBatch.toList())
         }
-        return index
+        return index - startIndex
     }
 
     private companion object {
