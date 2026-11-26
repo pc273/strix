@@ -1,6 +1,10 @@
 package dev.strix.mobile
 
 import android.os.Bundle
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.ui.AspectRatioFrameLayout
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -78,7 +82,7 @@ class MainActivity : ComponentActivity() {
     private fun goBack() {
         if (busy && page in listOf("settings", "pair")) return
         if (busy) cancelTask()
-        if(page == "home") finish() else backAction()
+        if(page == "home" && !fromGroups) finish() else backAction()
     }
     private var job: Job? = null
     private var busy = false
@@ -120,10 +124,12 @@ class MainActivity : ComponentActivity() {
     private val surface = Color.rgb(19, 19, 23)
     private val muted = Color.rgb(161, 161, 170)
     private val uiPrefs by lazy { getSharedPreferences("mobile_ui", MODE_PRIVATE) }
-    private var showVod: Boolean
-        get() = uiPrefs.getBoolean("show_vod", false)
-        set(value) { uiPrefs.edit().putBoolean("show_vod", value).apply() }
     private var homeQuery = ""
+    private var fromGroups = false
+    private fun notifyUser(message: String) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show() }
+    private fun openGroup(key: String?) {
+        groupKey = key; favouritesOnly = key == null; homeQuery = ""; fromGroups = true; home()
+    }
     private fun rounded(color: Int, radius: Int = 14): GradientDrawable = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
@@ -250,32 +256,82 @@ class MainActivity : ComponentActivity() {
         button(body,"+ Create group") { saveName(null) }
         toggle(body,"Hide imported category tabs on TV (All channels remains)",prefs.hideImportedCategories).setOnCheckedChangeListener { _, checked -> prefs.hideImportedCategories=checked }
         button(body,"Use built-in startup preference") { prefs.startupGroup = null; groups() }
+        val fav = actionRow(body)
+        fun favouriteOptions(){AlertDialog.Builder(this).setTitle("Favourites").setItems(arrayOf("Add channels","Set as TV startup group","Open to reorder or remove channels")){_,i ->
+            when(i){0->groupPicker(null){openGroup(null)};1->{prefs.startupGroup=null;prefs.startFavourites=true;notifyUser("TV startup: Favourites")};2->openGroup(null)}
+        }.show()}
+        smallAction(fav,"Favourites · ${prefs.favourites.size}"){openGroup(null)}.setOnLongClickListener{favouriteOptions();true}
+        fav.addView(styleButton(Button(this)).apply{text="⋮";contentDescription="Favourites options";setOnClickListener{favouriteOptions()}},LinearLayout.LayoutParams(dp(48),-2))
         for (group in prefs.groups) {
-            button(body, "${group.name} · ${group.ids.size} channels" + if (prefs.startupGroup == group.key) " · TV startup" else "") {
-                AlertDialog.Builder(this).setTitle(group.name).setItems(arrayOf("Open group","Rename","Set as TV startup group","Move group up","Move group down","Delete")) { _, choice ->
+            fun options() {
+                AlertDialog.Builder(this).setTitle(group.name).setItems(arrayOf("Add channels","Rename","Set as TV startup group","Open to reorder or remove channels","Move group up","Move group down","Delete group")) { _, choice ->
                     when(choice) {
-                        0 -> { groupKey = group.key; favouritesOnly = false; home() }
+                        0 -> groupPicker(group.key){openGroup(group.key)}
                         1 -> saveName(group)
                         2 -> { prefs.startupGroup = group.key; groups() }
-                        3,4 -> { val all=prefs.groups.toMutableList(); val i=all.indexOf(group); val j=i+if(choice==3) -1 else 1; if(j in all.indices){java.util.Collections.swap(all,i,j); prefs.groups=all}; groups() }
-                        5 -> AlertDialog.Builder(this).setMessage("Delete ${group.name}? Channels remain in your library.").setNegativeButton("Cancel",null).setPositiveButton("Delete") { _,_ -> prefs.groups=prefs.groups.filterNot{it.key==group.key}; if(prefs.startupGroup==group.key)prefs.startupGroup=null; if(groupKey==group.key)groupKey=null; groups() }.show()
+                        3 -> openGroup(group.key)
+                        4,5 -> { val all=prefs.groups.toMutableList(); val i=all.indexOf(group); val j=i+if(choice==4) -1 else 1; if(j in all.indices){java.util.Collections.swap(all,i,j); prefs.groups=all}; groups() }
+                        6 -> AlertDialog.Builder(this).setMessage("Delete ${group.name}? Channels remain in your library.").setNegativeButton("Cancel",null).setPositiveButton("Delete") { _,_ -> prefs.groups=prefs.groups.filterNot{it.key==group.key}; if(prefs.startupGroup==group.key)prefs.startupGroup=null; if(groupKey==group.key)groupKey=null; groups() }.show()
                     }
                 }.show()
             }
+            val row=actionRow(body)
+            smallAction(row,"${group.name} · ${group.ids.size}" + if(prefs.startupGroup==group.key) " · TV startup" else ""){openGroup(group.key)}.setOnLongClickListener{options();true}
+            row.addView(styleButton(Button(this)).apply{text="⋮";contentDescription="Group options";setOnClickListener{options()}},LinearLayout.LayoutParams(dp(48),-2))
         }
-        status.text = "Groups sync to TV. Use the drag handle in a saved group to reorder, or Select to edit several channels."
+        status.text = "Tap a group to open it. Hold or tap ⋮ for options."
+    }
+    private fun addMembers(key:String?, channels:List<Channel>, remove:Boolean=false):Boolean {
+        val current=prefs.groups
+        val group=current.firstOrNull{it.key==key}
+        if(key!=null && group==null){notifyUser("Group no longer exists");return false}
+        val old=group?.ids ?: prefs.favourites
+        val ids=channels.map{it.id.value}.toSet()
+        val next=if(remove)old.filterNot{it in ids}else(old+ids).distinct()
+        val updated=current.map{if(it.key==key)it.copy(ids=next)else it}
+        val library=(prefs.library+channels.filter{it.id.value.startsWith("addon:")}).distinctBy{it.id}
+        if(runCatching{if(key==null)require(next.size<=5000)else dev.strix.core.data.ChannelGroupRules.validate(updated);if(!remove)require(library.size<=500)}.isFailure){notifyUser("Group or saved addon capacity reached");return false}
+        if(!remove)prefs.library=library
+        if(key==null)prefs.favourites=next else prefs.groups=updated
+        return true
+    }
+    private fun groupPicker(key:String?, returnTo:()->Unit){
+        val title=prefs.groups.firstOrNull{it.key==key}?.name ?: "Favourites"
+        val body=screen("groupPicker","Add to $title",false);backAction=returnTo
+        val query=field(body,"Search saved channels")
+        val controls=actionRow(body)
+        val list=ListView(this);body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
+        val picked=linkedMapOf<String,Channel>();var rows=emptyList<Channel>()
+        fun draw(){
+            val first=list.firstVisiblePosition;val top=list.getChildAt(0)?.top?:0
+            showChannels(list,rows,selected=picked.keys){c->if(picked.remove(c.id.value)==null)picked[c.id.value]=c;draw()}
+            list.setSelectionFromTop(first,top)
+            status.text="${picked.size} selected · ${rows.size} available"
+        }
+        fun load(){hideKeyboard(query);task("Loading channels…"){
+            val q=query.text.toString().trim();val memberIds=(if(key==null)prefs.favourites else prefs.groups.firstOrNull{it.key==key}?.ids.orEmpty()).toSet()
+            rows=(repository.observeChannels(q.takeIf{it.isNotBlank()}).first()+prefs.library.filter{q.isBlank()||it.label.contains(q,true)}).distinctBy{it.id}.filterNot{it.id.value in memberIds};draw()
+        }}
+        smallAction(controls,"Search"){load()};smallAction(controls,"All shown"){rows.forEach{picked[it.id.value]=it};draw()};smallAction(controls,"Clear"){picked.clear();draw()}
+        val actions=actionRow(body)
+        smallAction(actions,"Discover addons"){
+            if(picked.isNotEmpty()){notifyUser("Add or clear your selected saved channels first");return@smallAction}
+            addonSearch(initialQuery=query.text.toString(),repeatSearch=query.text.isNotBlank(),pickTitle="Add to $title",pickReturn={groupPicker(key,returnTo)},onPick={if(addMembers(key,it))returnTo()})
+        }
+        smallAction(actions,"Add selected",true){if(picked.isEmpty())notifyUser("Select channels first")else if(addMembers(key,picked.values.toList()))returnTo()}
+        query.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){load();true}else false};load()
     }
     private fun chooseGroups(c: Channel, returnTo: () -> Unit) {
         val groups = prefs.groups
-        if(groups.isEmpty()) { status.text="Create a group first in Groups"; return }
+        if(groups.isEmpty()) { notifyUser("Create a group first in Groups"); return }
         val selected = groups.map { c.id.value in it.ids }.toBooleanArray()
         AlertDialog.Builder(this).setTitle("Add to groups").setMultiChoiceItems(groups.map{it.name}.toTypedArray(),selected) { _,i,checked -> selected[i]=checked }
             .setNegativeButton("Cancel",null).setPositiveButton("Save") { _,_ ->
                 val updated = groups.mapIndexed { i,g -> g.copy(ids=if(selected[i]) (g.ids+c.id.value).distinct() else g.ids-c.id.value) }
-                if(updated.any{it.ids.size>500}) { status.text="Group limit: 500 channels"; return@setPositiveButton }
-                if(runCatching { dev.strix.core.data.ChannelGroupRules.validate(updated) }.isFailure) { status.text="Group membership limit reached"; return@setPositiveButton }
+                if(updated.any{it.ids.size>500}) { notifyUser("Group limit: 500 channels"); return@setPositiveButton }
+                if(runCatching { dev.strix.core.data.ChannelGroupRules.validate(updated) }.isFailure) { notifyUser("Group membership limit reached"); return@setPositiveButton }
                 if(selected.any{it} && !saveAddon(c)) return@setPositiveButton
-                prefs.groups=updated; channel(c,returnTo)
+                prefs.groups=updated; returnTo()
             }.show()
     }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -287,7 +343,7 @@ class MainActivity : ComponentActivity() {
         home()
     }
     private fun screen(name: String, title: String, scroll: Boolean = true): LinearLayout {
-        cancelTask(); release(); page = name; backAction = { home() }
+        cancelTask(); release(); if(page=="player" && name!="player")exitPlayerLayout(); page = name; backAction = { home() }
         window.statusBarColor=Color.BLACK; window.navigationBarColor=Color.BLACK
         window.decorView.systemUiVisibility=0
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12)); setBackgroundColor(Color.BLACK); isFocusableInTouchMode=true }
@@ -299,7 +355,7 @@ class MainActivity : ComponentActivity() {
         }
         ViewCompat.requestApplyInsets(root)
         val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(0,0,0,dp(12)) }
-        if(name=="home") header.addView(ImageView(this).apply{setImageResource(R.drawable.ic_strix);contentDescription="Strix"},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(10)})
+        if(name=="home" && !fromGroups) header.addView(ImageView(this).apply{setImageResource(R.drawable.ic_strix);contentDescription="Strix"},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(10)})
         else header.addView(styleButton(Button(this)).apply{text="‹";textSize=24f;contentDescription="Back";setOnClickListener{goBack()}},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginEnd=dp(10)})
         header.addView(TextView(this).apply { text = title; textSize = 25f; setTextColor(Color.WHITE); setTypeface(null,android.graphics.Typeface.BOLD); maxLines=2 },LinearLayout.LayoutParams(0,-2,1f))
         if(name=="home") header.addView(styleButton(Button(this)).apply{text="Sync TV";setOnClickListener{if(!busy)pairing()}},LinearLayout.LayoutParams(-2,-2))
@@ -310,7 +366,7 @@ class MainActivity : ComponentActivity() {
         if (scroll) root.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1,0,1f)) else root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
         if(name in setOf("home","addons","groups","settings")) {
             val nav=actionRow(root)
-            smallAction(nav,"Live TV",name=="home"){if(!busy || name=="addons")home()}
+            smallAction(nav,"Live TV",name=="home"){if(!busy || name=="addons"){fromGroups=false;home()}}
             smallAction(nav,"Discover",name=="addons"){if(!busy || name=="addons")addonSearch()}
             smallAction(nav,"Groups",name=="groups"){if(!busy || name=="addons")groups()}
             smallAction(nav,"Settings",name=="settings"){if(!busy || name=="addons")settings()}
@@ -339,7 +395,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun home() {
-        val body = screen("home", "Strix", false)
+        val body = screen("home", if(fromGroups)prefs.groups.firstOrNull{it.key==groupKey}?.name?:if(favouritesOnly)"Favourites"else "All channels" else "Strix", false)
+        if(fromGroups)backAction={fromGroups=false;groups()}
         val groupBar = actionRow(body)
         val choices = listOf("All channels","Favourites") + prefs.groups.map{it.name}
         val spinner = Spinner(this); spinner.adapter = ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,choices)
@@ -370,17 +427,19 @@ class MainActivity : ComponentActivity() {
             if(selecting){
                 smallAction(controls,if(selected.size==displayed.size && displayed.isNotEmpty())"Clear" else "All"){if(selected.size==displayed.size)selected.clear()else selected.addAll(displayed.map{it.id.value});draw()}
                 smallAction(controls,"Edit (${selected.size})",true){if(!busy && selected.isNotEmpty())bulkDestination(displayed.filter{it.id.value in selected})}
+                if(groupKey!=null || favouritesOnly)smallAction(controls,"Remove"){if(selected.isNotEmpty())AlertDialog.Builder(this).setMessage("Remove ${selected.size} selected channels from this group?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->if(addMembers(groupKey,displayed.filter{it.id.value in selected},true))load()}.show()}
                 smallAction(controls,"Done"){selecting=false;selected.clear();draw()}
             }else{
                 smallAction(controls,"Search"){hideKeyboard(query);load()}
                 smallAction(controls,"Select"){if(!busy){selecting=true;draw()}}
+                if(groupKey!=null || favouritesOnly)smallAction(controls,"+ Add channels",true){groupPicker(groupKey){home()}}
             }
             val saved=groupKey!=null || favouritesOnly
             val move:((String,String)->Unit)?=if(saved && query.text.isBlank() && !selecting) ::setOrder else null
-            val options:((Channel)->Unit)?=if(selecting)null else {c -> if(!busy)channelOptions(c){home()}}
+            val options:((Channel)->Unit)?=if(selecting)null else {c -> if(!busy)channelOptions(c,{home()},{load()})}
             val first=list.firstVisiblePosition;val top=list.getChildAt(0)?.top ?: 0
             showChannels(list,displayed,move,if(selecting)selected else null,options){c ->
-                if(!busy){if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);draw()}else play(c,false){home()}}
+                if(!busy){if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);draw()}else play(c,false,{home()})}
             }
             list.setSelectionFromTop(first,top)
             if(selecting)status.text="${selected.size} selected · tap rows to select"
@@ -405,7 +464,7 @@ class MainActivity : ComponentActivity() {
             override fun onNothingSelected(parent:AdapterView<*>?)=Unit
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,pos:Int,id:Long){
                 val key=prefs.groups.getOrNull(pos-2)?.key;val fav=pos==1
-                if(key!=groupKey || fav!=favouritesOnly){groupKey=key;favouritesOnly=fav;load()}
+                if(key!=groupKey || fav!=favouritesOnly){groupKey=key;favouritesOnly=fav;homeQuery="";query.setText("");load()}
             }
         }
         load()
@@ -464,7 +523,6 @@ class MainActivity : ComponentActivity() {
                 status.text = "Saved. Use Sync TV to send settings."
             } }
             button(body,"Manage addons") { manageAddons() }
-            toggle(body,"Show Movies and Series in Discover (phone only)",showVod).setOnCheckedChangeListener{_,checked->showVod=checked}
             toggle(body,"Prefer last working source on this device",prefs.preferLastWorking).setOnCheckedChangeListener{_,checked->prefs.preferLastWorking=checked}
             button(body,"Import existing playlist channel numbers") { task("Importing existing numbers…") {
                 val oldNumbers = prefs.channelNumbers
@@ -517,45 +575,42 @@ class MainActivity : ComponentActivity() {
         } } }
         status.text = "Same Wi-Fi. Photograph the TV QR or paste the full link from Lens. Do not share the link."
     }
-    private fun addonSearch(kind: String? = null, initialQuery: String = "", repeatSearch: Boolean = false, deepSearch: Boolean = false) {
-        val body = screen("addons", "Discover",false)
-        if(showVod){
-            val tabs=actionRow(body)
-            smallAction(tabs,"Live TV",kind==null){addonSearch()}
-            smallAction(tabs,"Movies",kind=="movie"){addonSearch("movie")}
-            smallAction(tabs,"Series",kind=="series"){addonSearch("series")}
-        }
-        val q = field(body,if(kind==null) "Channel name" else "Title (blank to browse)",initialQuery).apply { inputType=InputType.TYPE_CLASS_TEXT; imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH }
+    private fun addonSearch(initialQuery: String = "", repeatSearch: Boolean = false, deepSearch: Boolean = false,
+        pickTitle:String?=null,pickReturn:(()->Unit)?=null,singlePick:Boolean=false,onPick:((List<Channel>)->Unit)?=null) {
+        val body = screen(if(onPick==null)"addons" else "addonPicker", pickTitle ?: "Discover live TV",false)
+        if(pickReturn!=null)backAction=pickReturn
+        val q = field(body,"Channel name",initialQuery).apply { inputType=InputType.TYPE_CLASS_TEXT; imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH }
         val list = ListView(this)
         val selectionBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         val selected=linkedSetOf<String>()
-        var selecting=false
+        var selecting=onPick!=null && !singlePick
         var displayed=emptyList<Channel>()
         var lastQuery=initialQuery
         var lastDeep=deepSearch
         fun drawResults(){
             selectionBar.removeAllViews()
-            val back={addonSearch(kind,lastQuery,true,lastDeep)}
-            if(kind==null){
+            val back={addonSearch(lastQuery,true,lastDeep)}
+            if(!singlePick){
                 if(selecting){
                     smallAction(selectionBar,if(selected.size==displayed.size && displayed.isNotEmpty())"Clear" else "All"){if(selected.size==displayed.size)selected.clear()else selected.addAll(displayed.map{it.id.value});drawResults()}
-                    smallAction(selectionBar,"Edit (${selected.size})",true){if(selected.isNotEmpty())bulkDestination(displayed.filter{it.id.value in selected})}
-                    smallAction(selectionBar,"Done"){selecting=false;selected.clear();drawResults()}
+                    smallAction(selectionBar,if(onPick==null)"Edit (${selected.size})" else "Add (${selected.size})",true){if(selected.isNotEmpty()){val chosen=displayed.filter{it.id.value in selected};if(onPick!=null){cancelTask();onPick(chosen)}else bulkDestination(chosen)}}
+                    smallAction(selectionBar,if(onPick==null)"Done" else "Clear"){selecting=onPick!=null;selected.clear();drawResults()}
                 }else smallAction(selectionBar,"Select channels"){if(displayed.isNotEmpty()){cancelTask();selecting=true;drawResults()}}
             }
-            val options:((Channel)->Unit)?=if(kind==null && !selecting){c->cancelTask();channelOptions(c,back)}else null
+            val options:((Channel)->Unit)?=if(!selecting && onPick==null){c->cancelTask();channelOptions(c,back,{drawResults()})}else null
             val first=list.firstVisiblePosition; val top=list.getChildAt(0)?.top ?: 0
             showChannels(list,displayed,selected=if(selecting)selected else null,onOptions=options){c->
-                if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);drawResults()}
-                else{cancelTask();if(kind=="series")episodes(c,back)else if(kind=="movie")play(c,true,back)else play(c,false,back)}
+                if(singlePick && onPick!=null){cancelTask();onPick(listOf(c))}
+                else if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);drawResults()}
+                else{cancelTask();play(c,false,back)}
             }
             list.setSelectionFromTop(first,top)
             if(selecting)status.text="${selected.size} selected · tap rows to select"
         }
         fun search(deep: Boolean) {
             val query = q.text.toString().trim()
-            if(query.isBlank() && kind==null) { status.text="Enter a channel name"; return }
-            selecting=false;selected.clear();displayed=emptyList();lastQuery=query;lastDeep=deep;drawResults()
+            if(query.isBlank()) { status.text="Enter a channel name"; return }
+            selecting=onPick!=null && !singlePick;selected.clear();displayed=emptyList();lastQuery=query;lastDeep=deep;drawResults()
             task("Searching…") {
                 val source = credentials.current() as? StreamSourceConfig.Combined
                 val urls = source?.addonUrls.orEmpty().filter { ChannelSources.enabled(it,prefs.disabledAddons,addons) }
@@ -565,40 +620,29 @@ class MainActivity : ComponentActivity() {
                 var done = 0
                 coroutineScope {
                     urls.forEachIndexed { i,url -> launch {
-                        val key = "$url|$kind|$deep|${query.lowercase(java.util.Locale.ROOT)}"
+                        val key = "$url|live|$deep|${query.lowercase(java.util.Locale.ROOT)}"
                         val cached = searchCache[key]?.takeIf { android.os.SystemClock.elapsedRealtime()-it.time < 120_000 }
                         val result = cached?.channels ?: gate.withPermit {
-                            try { addons.search(url,i,query,deepFallback=deep,mediaKind=kind,cacheManifest=true) }
+                            try { addons.search(url,i,query,deepFallback=deep,mediaKind=null,cacheManifest=true) }
                             catch(e: CancellationException){throw e} catch(_:Exception){emptyList()}
                         }
                         ensureActive()
                         if(result.isNotEmpty()) searchCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime(),result)
                         result.forEach { found[it.id]=it }; done++
                         displayed=found.values.toList();drawResults()
-                        status.text="${found.size} results · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep && kind==null) " · Try deep search" else ""
+                        status.text="${found.size} results · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep) " · Try deep search" else ""
                     } }
                 }
             }
         }
         val actions=LinearLayout(this); body.addView(actions)
         fun action(label:String,click:()->Unit){ smallAction(actions,label){hideKeyboard(q);click()} }
-        action(if(kind==null) "Search" else "Browse / search"){search(false)}; if(kind==null) action("Deep search"){search(true)}; action("Cancel"){cancelTask();status.text="Search cancelled"}
+        action("Search"){search(false)}; action("Deep search"){search(true)}; action("Cancel"){cancelTask();status.text="Search cancelled"}
         q.setOnEditorActionListener { _,actionId,_ -> if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){search(false);true}else false }
-        if(kind==null)body.addView(selectionBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+        body.addView(selectionBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
         drawResults()
         if(repeatSearch) search(deepSearch)
-    }
-    private fun episodes(c: Channel, returnTo: () -> Unit) {
-        val body=screen("episodes",c.label,false); backAction=returnTo
-        val list=ListView(this);body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
-        task("Loading seasons and episodes…") {
-            val source=credentials.current() as? StreamSourceConfig.Combined
-            val urls=source?.addonUrls.orEmpty()
-            val videos=if(ChannelSources.allowed(c.streamUrl,urls,prefs.disabledAddons,addons)) addons.episodes(c.streamUrl,urls) else emptyList()
-            showChannels(list,videos){play(it,true){episodes(c,returnTo)}}
-            status.text=if(videos.isEmpty()) "No episode metadata from this addon" else "${videos.size} episodes"
-        }
     }
     private fun manageAddons() {
         val body=screen("manageAddons","Manage addons"); backAction={settings()}
@@ -624,130 +668,99 @@ class MainActivity : ComponentActivity() {
             val rows=(repository.observeChannels(query.takeIf{it.isNotBlank()}).first()+prefs.library.filter{query.isBlank() || it.label.contains(query,true)})
                 .distinctBy{it.id}.filter{it.id!=source.id}
             showChannels(list,rows){target ->
-                AlertDialog.Builder(this@MainActivity).setTitle("Merge into ${target.label}?")
-                    .setMessage("Use this channel as the collection entry and add ${source.label} as a fallback. Only merge matching language and channel variants.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Merge"){_,_ ->
-                        val old=prefs.sourceGroups; val anchor=target.id.value; val id=source.id.value
-                        val ids=((old[anchor]?:listOf(anchor))+(old[id]?:listOf(id))).distinct()
-                        val updated=(old-id)+(anchor to ids)
-                        if(runCatching{ChannelSources.validate(updated)}.isFailure){status.text="Source is already merged elsewhere or the source limit was reached";return@setPositiveButton}
-                        if(!saveAddon(source)||!saveAddon(target))return@setPositiveButton
-                        prefs.sourceGroups=updated
-                        val sourceKey=ChannelNumbers.key(source);val targetKey=ChannelNumbers.key(target)
-                        if(sourceKey!=targetKey && sourceKey in prefs.channelNumbers){
-                            val numbers=prefs.channelNumbers;val sourceNumber=numbers.getValue(sourceKey)
-                            prefs.channelNumbers=(numbers-sourceKey).let{if(targetKey in it)it else it+(targetKey to sourceNumber)}
-                        }
-                        val replaced=old[id]?:listOf(id)
-                        fun remap(values:List<String>)=values.map{if(it in replaced)anchor else it}.distinct()
-                        prefs.favourites=remap(prefs.favourites);prefs.groups=prefs.groups.map{it.copy(ids=remap(it.ids))}
-                        if(prefs.lastId?.let { it in replaced } == true)prefs.lastId=anchor
-                        sourceEditor(target,returnTo)
-                    }.show()
+                addSource(target,source){sourceEditor(target,returnTo)}
             }
             status.text="${rows.size} matching channels"
         }
         button(body,"Find channel"){load()};body.addView(list,LinearLayout.LayoutParams(-1,0,1f));load()
     }
+    private fun addSource(anchor:Channel, source:Channel, returnTo:()->Unit){
+        val old=prefs.sourceGroups;val a=anchor.id.value;val b=source.id.value
+        val ids=((old[a]?:listOf(a))+(old[b]?:listOf(b))).distinct()
+        if(a==b || ids.size==(old[a]?:listOf(a)).size){notifyUser("Source already included");return}
+        val updated=(old-b)+(a to ids)
+        val library=(prefs.library+listOf(anchor,source).filter{it.id.value.startsWith("addon:")}).distinctBy{it.id}
+        if(runCatching{ChannelSources.validate(updated);require(library.size<=500)}.isFailure){notifyUser("Source is merged elsewhere or source limit reached");return}
+        AlertDialog.Builder(this).setTitle("Add ${source.label} as fallback?").setMessage("Only combine the same channel and language. ${anchor.label} retains its group entry and number. Existing group memberships for the fallback will move to the primary channel.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Add source"){_,_->
+                val replaced=old[b]?:listOf(b)
+                fun remap(values:List<String>)=values.map{if(it in replaced)a else it}.distinct()
+                prefs.library=library;prefs.sourceGroups=updated
+                val numbers=prefs.channelNumbers;val oldKey=ChannelNumbers.key(source);val anchorKey=ChannelNumbers.key(anchor)
+                if(oldKey!=anchorKey && oldKey in numbers){val n=numbers.getValue(oldKey);prefs.channelNumbers=(numbers-oldKey).let{if(anchorKey in it)it else it+(anchorKey to n)}}
+                prefs.favourites=remap(prefs.favourites);prefs.groups=prefs.groups.map{it.copy(ids=remap(it.ids))}
+                if(prefs.lastId?.let{it in replaced}==true)prefs.lastId=a
+                returnTo()
+            }.show()
+    }
+    private fun sourcePicker(c:Channel,returnTo:()->Unit){
+        val body=screen("sourcePicker","Add source · ${c.label}",false);backAction=returnTo
+        val q=field(body,"Search saved channels",c.label);val list=ListView(this)
+        fun pick(source:Channel){addSource(c,source,returnTo)}
+        fun load(){hideKeyboard(q);task("Finding channels…"){
+            val query=q.text.toString().trim();val excluded=(prefs.sourceGroups[c.id.value]?:listOf(c.id.value)).toSet()
+            val rows=(repository.observeChannels(query.takeIf{it.isNotBlank()}).first()+prefs.library.filter{query.isBlank()||it.label.contains(query,true)}).distinctBy{it.id}.filterNot{it.id.value in excluded}
+            showChannels(list,rows){pick(it)};status.text="${rows.size} candidates · select a matching channel"
+        }}
+        val row=actionRow(body);smallAction(row,"Search"){load()};smallAction(row,"Discover addons"){addonSearch(initialQuery=q.text.toString(),repeatSearch=q.text.isNotBlank(),pickTitle="Find fallback source",pickReturn={sourcePicker(c,returnTo)},singlePick=true,onPick={it.firstOrNull()?.let(::pick)})}
+        body.addView(list,LinearLayout.LayoutParams(-1,0,1f));q.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){load();true}else false};load()
+    }
     private fun sourceEditor(c:Channel,returnTo:()->Unit){
         val body=screen("sources","Sources · ${c.label}");backAction=returnTo
+        button(body,"+ Add another source"){sourcePicker(c){sourceEditor(c,returnTo)}}
+        toggle(body,"Prefer last working source on this device",prefs.preferLastWorking).setOnCheckedChangeListener{_,v->prefs.preferLastWorking=v}
+        toggle(body,"Automatic stream fallback",prefs.autoStream).setOnCheckedChangeListener{_,v->prefs.autoStream=v}
         task("Loading sources…"){
             val anchor=c.id.value;val ids=prefs.sourceGroups[anchor]?:listOf(anchor)
-            val rows=groupChannels(ids).associateBy{it.id.value}
+            val rows=(groupChannels(ids)+c).associateBy{it.id.value}
             fun save(next:List<String>){prefs.sourceGroups=if(next.size<2)prefs.sourceGroups-anchor else prefs.sourceGroups+(anchor to next);sourceEditor(c,returnTo)}
             ids.forEachIndexed{i,id ->
-                val row=rows[id];body.addView(TextView(this@MainActivity).apply{setTextColor(Color.WHITE);text="${i+1}. ${row?.label?:"Unavailable channel"} · ${row?.group?:"IPTV"}"})
-                if(i>0)button(body,"Move up"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i-1);save(next)}
-                if(i<ids.lastIndex)button(body,"Move down"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i+1);save(next)}
-                if(id!=anchor)button(body,"Remove fallback"){save(ids-id)}
+                val channel=rows[id];val provider=channel?.streamUrl?.let{if(it.startsWith("addon:"))"Addon" else runCatching{java.net.URI(it).host}.getOrNull()?:"IPTV"}?:"Unavailable"
+                body.addView(TextView(this@MainActivity).apply{setTextColor(Color.WHITE);text="${i+1}. ${channel?.label?:"Unavailable channel"} · $provider";setPadding(0,dp(12),0,dp(4))})
+                val row=actionRow(body)
+                if(i>0)smallAction(row,"↑ Up"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i-1);save(next)}
+                if(i<ids.lastIndex)smallAction(row,"↓ Down"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i+1);save(next)}
+                if(channel!=null)smallAction(row,"Streams"){streamDialog(channel,false,onlyReference=channel.streamUrl){choice->play(c,false,{sourceEditor(c,returnTo)},choice)}}
+                if(id!=anchor)smallAction(row,"Remove"){AlertDialog.Builder(this@MainActivity).setMessage("Remove this fallback source?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->save(ids-id)}.show()}
             }
-            status.text="Top source is tried first. Search for another channel and use Merge to add it."
+            status.text="Top source first, unless last-working preference is enabled. Playlist variants and matching addon links may also be tried."
         }
     }
-    private fun channelOptions(c:Channel, returnTo:()->Unit){
-        val body=screen("channelOptions",c.label,false);backAction=returnTo
-        val controls=actionRow(body)
-        smallAction(controls,"Play",true){play(c,false,returnTo)}
-        smallAction(controls,"Edit channel"){channel(c,returnTo)}
-        smallAction(controls,"Priorities"){sourceEditor(c){channelOptions(c,returnTo)}}
-        body.addView(TextView(this).apply{text="Available streams";textSize=18f;setTextColor(Color.WHITE);setPadding(0,dp(12),0,dp(8))})
-        val list=ListView(this);body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
-        val cancel=styleButton(Button(this)).apply{text="Cancel search";setOnClickListener{cancelTask();status.text="Search stopped · choose a result or go back"}}
-        body.addView(cancel,LinearLayout.LayoutParams(-1,-2))
-        task("Finding playable streams…"){
-            val urls=(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty()
-            val refs=prefs.prioritise(c,ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons)).take(16)
-            val found=linkedMapOf<Pair<String,Map<String,String>>,PlaybackOption>()
-            for((index,ref) in refs.withIndex()){
-                val options=try{if(ref.startsWith("addon:"))addons.streams(ref,urls)else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))}
-                    catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
-                currentCoroutineContext().ensureActive()
-                options.take(12).forEach{if(found.size<120)found.putIfAbsent(it.url to it.headers,it)}
-                val visible=found.values.toList()
-                list.adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_list_item_1,visible.mapIndexed{i,o->o.title?.takeIf{it.isNotBlank()} ?: "Stream ${i+1}"})
-                list.setOnItemClickListener{_,_,position,_->cancelTask();playSelected(c,visible[position]){channelOptions(c,returnTo)}}
-                status.text="${visible.size} streams · ${index+1}/${refs.size} sources checked"
-            }
-            cancel.visibility=View.GONE
-            status.text=if(found.isEmpty())"No compatible streams found" else "${found.size} streams · select to play"
-        }
+    private fun channelOptions(c:Channel,returnTo:()->Unit,onChanged:()->Unit=returnTo){
+        val fav=c.id.value in prefs.favourites
+        val labels=listOf("Play channel","Available streams",if(fav)"Remove from Favourites" else "Add to Favourites","Add / remove groups","Change channel number","Manage playback sources","Merge into another channel","Programme guide","Set as TV startup channel") + if(c.id.value.startsWith("addon:"))listOf("Save to addon library")else emptyList()
+        AlertDialog.Builder(this).setTitle(c.label).setItems(labels.toTypedArray()){_,i->when(i){
+            0->play(c,false,returnTo)
+            1->streamDialog(c,false){choice->play(c,false,returnTo,choice)}
+            2->{if(addMembers(null,listOf(c),fav)){onChanged();notifyUser(if(fav)"Removed from Favourites" else "Added to Favourites")}}
+            3->chooseGroups(c,onChanged)
+            4->editNumber(c,onChanged)
+            5->sourceEditor(c,returnTo)
+            6->mergeInto(c,returnTo)
+            7->programmeGuide(c)
+            8->{if(saveAddon(c)){prefs.lastId=c.id.value;notifyUser("TV startup channel saved")}}
+            9->{if(saveAddon(c))notifyUser("Saved to library")}
+        }}.setNegativeButton("Close",null).show()
     }
-    private fun playSelected(c:Channel, option:PlaybackOption, returnTo:()->Unit){
-        val body=screen("player",c.label,false);backAction=returnTo
-        val view=PlayerView(this);body.addView(view,LinearLayout.LayoutParams(-1,0,1f))
-        val p=factory.createPreview();player=p;view.player=p
-        p.addListener(object:Player.Listener{
-            override fun onPlayerError(error:PlaybackException){if(player===p)status.text="Playback failed · go back to choose another stream"}
-            override fun onRenderedFirstFrame(){if(player===p)status.text="Playing selected stream"}
-        })
-        try{p.setMediaSource(factory.mediaSource(option));p.prepare();p.play();status.text="Connecting…"}
-        catch(_:Exception){status.text="Unable to open selected stream"}
-    }
-    private fun channel(c: Channel, returnTo: () -> Unit = { home() }) {
-        val body = screen("channel",c.label); backAction=returnTo
-        button(body,"Play") { play(c,false){channel(c,returnTo)} }
-        button(body,"Available streams") { channelOptions(c){channel(c,returnTo)} }
-        button(body,"Remote number: ${prefs.numbered(c).remoteNumber.takeIf { it > 0 } ?: "Unassigned"}") { editNumber(c, returnTo) }
-        button(body,"Merge as source into another channel") { mergeInto(c){channel(c,returnTo)} }
-        button(body,"Manage playback sources") { sourceEditor(c){channel(c,returnTo)} }
-        button(body,if (c.id.value in prefs.favourites) "Remove favourite" else "Add favourite") {
-            if (c.id.value in prefs.favourites) prefs.favourites = prefs.favourites - c.id.value
-            else { if(!saveAddon(c)) return@button; prefs.favourites = prefs.favourites + c.id.value }
-            channel(c,returnTo)
-        }
-        if(c.id.value.startsWith("addon:")) button(body,"Save to addon library") { if(saveAddon(c)) status.text="Saved" }
-        button(body,"Add / remove custom groups") { chooseGroups(c,returnTo) }
-        prefs.groups.filter { c.id.value in it.ids }.forEach { g ->
-            fun move(delta:Int) { val ids=g.ids.toMutableList(); val i=ids.indexOf(c.id.value); val j=i+delta; if(j in ids.indices){java.util.Collections.swap(ids,i,j);prefs.groups=prefs.groups.map{if(it.key==g.key)it.copy(ids=ids) else it};channel(c,returnTo)} }
-            button(body,"${g.name}: move up") { move(-1) }; button(body,"${g.name}: move down") { move(1) }
-        }
-        button(body,"Set as TV startup channel") { if(!saveAddon(c)) return@button; prefs.lastId=c.id.value; status.text="Startup channel saved" }
-        if(c.id.value in prefs.favourites) {
-            fun move(delta:Int) { val f=prefs.favourites.toMutableList(); val i=f.indexOf(c.id.value); val j=i+delta; if(j in f.indices){ java.util.Collections.swap(f,i,j); prefs.favourites=f }; status.text="Favourite order: ${f.indexOf(c.id.value)+1}" }
-            button(body,"Move favourite up") { move(-1) }; button(body,"Move favourite down") { move(1) }
-        }
-        button(body,"Programme guide") { task("Loading programme guide…") {
-            val now=System.currentTimeMillis()/1000
-            val items=epg.timeline(c,now,now+86400)
-            val format=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault())
-            val lines=items.map { "${format.format(java.util.Date(it.startEpochSec*1000))}  ${it.title}" }
-            AlertDialog.Builder(this@MainActivity).setTitle("Next 24 hours").setMessage(lines.joinToString("\n").ifBlank{"No programme information"}).setPositiveButton("Close",null).show()
-            status.text="Programme guide"
-        } }
-    }
+    private fun programmeGuide(c:Channel){task("Loading programme guide…"){
+        val now=System.currentTimeMillis()/1000;val items=epg.timeline(c,now,now+86400)
+        val format=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault())
+        val lines=items.map{"${format.format(java.util.Date(it.startEpochSec*1000))}  ${it.title}"}
+        AlertDialog.Builder(this@MainActivity).setTitle("Next 24 hours").setMessage(lines.joinToString("\n").ifBlank{"No programme information"}).setPositiveButton("Close",null).show();status.text="Programme guide"
+    }}
     private fun editNumber(c: Channel, returnTo: () -> Unit) {
         if (!saveAddon(c)) return
         val key = ChannelNumbers.key(c)
         val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.numbered(c).remoteNumber.takeIf{it>0}?.toString().orEmpty()); hint="1–99999" }
         val dialog = AlertDialog.Builder(this).setTitle("Remote number · ${c.label}").setView(input)
             .setMessage("Custom numbers take priority over playlist numbers. A displaced playlist channel can be assigned another number.")
-            .setNegativeButton("Cancel",null).setNeutralButton("Reset"){_,_->prefs.channelNumbers=prefs.channelNumbers-key;channel(c,returnTo)}.setPositiveButton("Save",null).create()
+            .setNegativeButton("Cancel",null).setNeutralButton("Reset"){_,_->prefs.channelNumbers=prefs.channelNumbers-key;returnTo()}.setPositiveButton("Save",null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val n = input.text.toString().toIntOrNull()
             if(n == null || n !in 1..99999) { input.error="Enter 1–99999";return@setOnClickListener }
             val result = runCatching { ChannelNumbers.assign(prefs.channelNumbers,key,n) }
             if(result.isFailure) { input.error="Number already assigned; reset that channel first";return@setOnClickListener }
-            prefs.channelNumbers=result.getOrThrow();dialog.dismiss();channel(c,returnTo)
+            prefs.channelNumbers=result.getOrThrow();dialog.dismiss();returnTo()
         } };dialog.show()
     }
     private var backupPassword: CharArray? = null
@@ -789,35 +802,165 @@ class MainActivity : ComponentActivity() {
     }
     private var vodId: String? = null
     private val history by lazy { getSharedPreferences("mobile_watch_positions",MODE_PRIVATE) }
-    private fun play(c: Channel, vod: Boolean = false, returnTo: () -> Unit = { home() }) {
-        val body = screen("player",c.label,false); backAction=returnTo
-        val view = PlayerView(this); body.addView(view,LinearLayout.LayoutParams(-1,0,1f))
+    private data class StreamChoice(val ref:String,val option:PlaybackOption,val alternatives:List<PlaybackOption>)
+    private var streamJob:Job?=null
+    private var streamPickerDialog:AlertDialog?=null
+    private var playerView:PlayerView?=null
+    private var playerTop:LinearLayout?=null
+    private var playerBottom:LinearLayout?=null
+    private var previousOrientation:Int?=null
+    private var controlsHideJob:Job?=null
+    private var playerOrientation:String
+        get()=uiPrefs.getString("player_orientation","Auto")?:"Auto"
+        set(value){uiPrefs.edit().putString("player_orientation",value).apply()}
+    private var playerSize:String
+        get()=uiPrefs.getString("player_size","Fit")?:"Fit"
+        set(value){uiPrefs.edit().putString("player_size",value).apply()}
+    private fun applyOrientation(){requestedOrientation=when(playerOrientation){"Portrait"->ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;"Landscape"->ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;else->ActivityInfo.SCREEN_ORIENTATION_USER}}
+    private fun applyPlayerLayout(){
+        val landscape=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+        val bars=WindowInsetsControllerCompat(window,window.decorView)
+        bars.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if(landscape)bars.hide(WindowInsetsCompat.Type.systemBars())else bars.show(WindowInsetsCompat.Type.systemBars())
+        playerView?.resizeMode=when(playerSize){"Zoom"->AspectRatioFrameLayout.RESIZE_MODE_ZOOM;"Stretch"->AspectRatioFrameLayout.RESIZE_MODE_FILL;else->AspectRatioFrameLayout.RESIZE_MODE_FIT}
+        ViewCompat.requestApplyInsets(root)
+    }
+    private fun exitPlayerLayout(){
+        controlsHideJob?.cancel();controlsHideJob=null;playerView=null;playerTop=null;playerBottom=null
+        WindowInsetsControllerCompat(window,window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        previousOrientation?.let{requestedOrientation=it};previousOrientation=null
+    }
+    override fun onConfigurationChanged(newConfig:Configuration){super.onConfigurationChanged(newConfig);if(page=="player"){applyPlayerLayout();showPlayerControls()}}
+    private fun showPlayerControls(show:Boolean=true){
+        controlsHideJob?.cancel();controlsHideJob=null
+        playerTop?.visibility=if(show)View.VISIBLE else View.GONE;playerBottom?.visibility=if(show)View.VISIBLE else View.GONE
+        if(show && resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE){controlsHideJob=lifecycleScope.launch{delay(4500);if(page=="player" && streamPickerDialog==null && player?.isPlaying==true)showPlayerControls(false)}}
+    }
+    private suspend fun playerRefs(c:Channel,vod:Boolean):List<String>{
+        val urls=(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty()
+        return (if(vod)(listOf(c.streamUrl)+addons.alternateReferences(c.streamUrl,urls)).filter{ChannelSources.allowed(it,urls,prefs.disabledAddons,addons)}
+            else prefs.prioritise(c,ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons))).take(16)
+    }
+    private suspend fun resolveOptions(ref:String,vod:Boolean):List<PlaybackOption>{
+        val urls=(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty()
+        return if(ref.startsWith("addon:")){
+            if(ChannelSources.allowed(ref,urls,prefs.disabledAddons,addons))addons.streams(ref,urls,allowMetadataFallback=!vod)else emptyList()
+        }else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
+    }
+    private fun streamDialog(c:Channel,vod:Boolean,onlyReference:String?=null,onPick:(StreamChoice)->Unit){
+        streamPickerDialog?.dismiss();streamJob?.cancel();controlsHideJob?.cancel()
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+        val message=TextView(this).apply{text="Finding streams…";setTextColor(muted)};content.addView(message)
+        val list=ListView(this);content.addView(list,LinearLayout.LayoutParams(-1,dp(240)))
+        val dialog=AlertDialog.Builder(this).setTitle("Streams · ${c.label}").setView(content).setNegativeButton("Close",null).create()
+        val found=linkedMapOf<Pair<String,Map<String,String>>,StreamChoice>()
+        val adapter=ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,mutableListOf());list.adapter=adapter
+        var visible=emptyList<StreamChoice>()
+        list.setOnItemClickListener{_,_,pos,_->visible.getOrNull(pos)?.let{choice->dialog.dismiss();onPick(choice)}}
+        dialog.setOnDismissListener{if(streamPickerDialog===dialog){streamJob?.cancel();streamJob=null;streamPickerDialog=null;if(page=="player")showPlayerControls()}}
+        streamPickerDialog=dialog;dialog.show()
+        streamJob=lifecycleScope.launch{
+            try{
+                val refs=onlyReference?.let{listOf(it)}?:playerRefs(c,vod)
+                for((index,ref) in refs.withIndex()){
+                    val options=try{resolveOptions(ref,vod).distinctBy{it.url to it.headers}.take(12)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+                    currentCoroutineContext().ensureActive()
+                    options.forEach{if(found.size<120)found.putIfAbsent(it.url to it.headers,StreamChoice(ref,it,options))}
+                    visible=found.values.toList();adapter.clear();adapter.addAll(visible.mapIndexed{i,choice->choice.option.title?.takeIf{it.isNotBlank()}?:"Stream ${i+1}"});adapter.notifyDataSetChanged()
+                    message.text="${visible.size} streams · ${index+1}/${refs.size} sources checked"
+                }
+                message.text=if(visible.isEmpty())"No compatible streams found" else "${visible.size} streams · select one to play"
+            }catch(e:CancellationException){throw e}catch(_:Exception){message.text="Could not load streams. Close and retry."}
+        }
+    }
+    private fun play(c: Channel, vod: Boolean = false, returnTo: () -> Unit = { home() }, initial:StreamChoice?=null) {
+        screen("player",c.label,false);backAction=returnTo
+        if(previousOrientation==null)previousOrientation=requestedOrientation
+        root.removeAllViews();root.setPadding(0,0,0,0)
+        val frame=FrameLayout(this);root.addView(frame,LinearLayout.LayoutParams(-1,0,1f))
+        val view=PlayerView(this).apply{useController=false;setBackgroundColor(Color.BLACK)};playerView=view
+        frame.addView(view,FrameLayout.LayoutParams(-1,-1))
+        val touchSurface=View(this).apply{contentDescription="Show or hide playback controls";isClickable=true}
+        frame.addView(touchSurface,FrameLayout.LayoutParams(-1,-1))
+        val top=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xB3000000.toInt())};playerTop=top
+        val heading=actionRow(top)
+        smallAction(heading,"‹ Back"){goBack()}
+        heading.addView(TextView(this).apply{text=c.label;setTextColor(Color.WHITE);textSize=17f;maxLines=2},LinearLayout.LayoutParams(0,-2,2f))
+        top.addView(status,LinearLayout.LayoutParams(-1,-2))
+        frame.addView(top,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        val bottom=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xB3000000.toInt())};playerBottom=bottom
+        frame.addView(bottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        val row=actionRow(bottom)
+        var selectStream:((StreamChoice)->Unit)?=null
+        fun openStreams(){if(selectStream!=null && !busy)streamDialog(c,vod){choice->selectStream?.invoke(choice)}else notifyUser("Connecting — try again shortly")}
+        val pause=smallAction(row,"Play / pause",true){val live=liveController;if(live!=null)live.togglePlayPause()else player?.let{if(it.playWhenReady)it.pause()else it.play()};showPlayerControls()}
+        pause.setOnLongClickListener{openStreams();true}
+        smallAction(row,"Streams"){openStreams()}
+        val seek=if(vod)SeekBar(this).apply{max=1000;isEnabled=false;bottom.addView(this,LinearLayout.LayoutParams(-1,-2))}else null
+        val layoutRow=actionRow(bottom)
+        val rotate=smallAction(layoutRow,"Orientation: $playerOrientation"){}
+        val size=smallAction(layoutRow,"Size: $playerSize"){}
+        rotate.setOnClickListener{
+            val choices=arrayOf("Auto","Portrait","Landscape")
+            AlertDialog.Builder(this).setTitle("Video orientation").setSingleChoiceItems(choices,choices.indexOf(playerOrientation)){d,i->playerOrientation=choices[i];rotate.text="Orientation: $playerOrientation";d.dismiss();applyOrientation();applyPlayerLayout();showPlayerControls()}.setNegativeButton("Cancel",null).show()
+        }
+        size.setOnClickListener{
+            val choices=arrayOf("Fit","Zoom","Stretch")
+            AlertDialog.Builder(this).setTitle("Video size").setSingleChoiceItems(arrayOf("Fit (no crop)","Zoom (fill, may crop)","Stretch (fill, may distort)"),choices.indexOf(playerSize)){d,i->playerSize=choices[i];size.text="Size: $playerSize";d.dismiss();applyPlayerLayout();showPlayerControls()}.setNegativeButton("Cancel",null).show()
+        }
+        touchSurface.setOnClickListener{showPlayerControls(top.visibility!=View.VISIBLE)}
+        ViewCompat.setOnApplyWindowInsetsListener(root){_,insets->
+            val bars=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            top.setPadding(dp(6)+bars.left,dp(6)+bars.top,dp(6)+bars.right,0)
+            bottom.setPadding(dp(6)+bars.left,0,dp(6)+bars.right,dp(6)+bars.bottom);insets
+        }
+        applyOrientation();applyPlayerLayout();showPlayerControls()
         task("Resolving stream…") {
             val source=credentials.current() as? StreamSourceConfig.Combined
-            val urls=source?.addonUrls.orEmpty()
-            val refs=if(vod) (listOf(c.streamUrl)+addons.alternateReferences(c.streamUrl,urls)).filter{ChannelSources.allowed(it,urls,prefs.disabledAddons,addons)}
-                else prefs.prioritise(c,ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons))
-            suspend fun resolve(ref:String):List<PlaybackOption> = if(ref.startsWith("addon:")) {
-                if(ChannelSources.allowed(ref,urls,prefs.disabledAddons,addons)) addons.streams(ref,urls,allowMetadataFallback=!vod) else emptyList()
-            } else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
+            val refs=playerRefs(c,vod)
+            val p=if(vod)factory.create()else factory.createPreview();player=p;view.player=p;vodId=if(vod)c.id.value else null
+            var manual=false;var queue=emptyList<PlaybackOption>();var index=0
+            if(seek!=null){
+                var dragging=false
+                seek.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                    override fun onStartTrackingTouch(bar:SeekBar){dragging=true;controlsHideJob?.cancel()}
+                    override fun onProgressChanged(bar:SeekBar,progress:Int,fromUser:Boolean)=Unit
+                    override fun onStopTrackingTouch(bar:SeekBar){if(player===p && p.duration>0 && p.isCurrentMediaItemSeekable)p.seekTo((p.duration.toDouble()*bar.progress/bar.max).toLong());dragging=false;showPlayerControls()}
+                })
+                pictureJob=lifecycleScope.launch{while(isActive){if(player!==p)break;val duration=p.duration;seek.isEnabled=duration>0&&p.isCurrentMediaItemSeekable;if(!dragging)seek.progress=if(duration>0)(p.currentPosition.toDouble()*seek.max/duration).toInt().coerceIn(0,seek.max)else 0;delay(1000)}}
+            }
+            fun start(i:Int,resume:Long=0L){
+                if(player!==p || i !in queue.indices)return
+                index=i;p.setMediaSource(factory.mediaSource(queue[i]));p.prepare();if(vod&&resume>0)p.seekTo(resume);p.play();status.text="Stream ${i+1}/${queue.size}"
+            }
+            p.addListener(object:Player.Listener{
+                override fun onPlayerError(error:PlaybackException){if(player!==p || liveController!=null)return;if(!manual && prefs.autoStream && index+1<queue.size)start(index+1)else status.text="Playback failed · choose another stream"}
+                override fun onPlaybackStateChanged(state:Int){if(player!==p)return;if(vod&&state==Player.STATE_ENDED)history.edit().remove(c.id.value).apply()}
+                override fun onIsPlayingChanged(isPlaying:Boolean){if(player===p && isPlaying)showPlayerControls()}
+                override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){if(player===p)pause.text=if(playWhenReady)"Pause"else "Play"}
+            })
             if(!vod && prefs.autoStream){
-                val p=factory.createPreview();player=p;view.player=p
                 val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource);liveController=controller
                 controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
-                pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream"}}}
-                controller.play(c.id.value,{refs},{resolve(it)},onWorking={prefs.remember(c,it)});return@task
+                pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream · choose Streams"}}}
+                var generation=0
+                fun startLive(choice:StreamChoice?){
+                    val ordered=if(choice==null)refs else (listOf(choice.ref)+refs.filterNot{it==choice.ref}).take(16)
+                    controller.play("${c.id.value}:${++generation}",{ordered},{ref->if(choice!=null && ref==choice.ref)listOf(choice.option)+choice.alternatives.filterNot{it==choice.option}else resolveOptions(ref,false)},onWorking={prefs.remember(c,it)})
+                }
+                selectStream={startLive(it)};startLive(initial);return@task
             }
-            val opts=refs.flatMap{ref->try{resolve(ref)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}}.distinctBy{it.url to it.headers}.take(60)
-            if(opts.isEmpty()){ status.text="No compatible stream"; return@task }
-            val p=if(vod)factory.create() else factory.createPreview(); player=p; view.player=p; vodId=if(vod)c.id.value else null
-            var index=0
-            fun start(i:Int){index=i; p.setMediaSource(factory.mediaSource(opts[i])); p.prepare(); if(vod) p.seekTo(history.getLong(c.id.value,0L)); p.play(); status.text="Stream ${i+1}/${opts.size}"}
-            p.addListener(object:Player.Listener{override fun onPlayerError(error:PlaybackException){if(player !== p) return; if(prefs.autoStream && index+1<opts.size)start(index+1) else status.text="Playback failed"}; override fun onPlaybackStateChanged(state:Int){ if(vod && state==Player.STATE_ENDED) history.edit().remove(c.id.value).apply() }})
-            if(prefs.autoStream || opts.size==1)start(0) else android.app.AlertDialog.Builder(this@MainActivity).setTitle("Choose stream").setItems(opts.mapIndexed{i,o->o.title?:"Stream ${i+1}"}.toTypedArray()){_,i->start(i)}.show()
+            selectStream={choice->manual=true;val position=if(vod)p.currentPosition else 0L;queue=listOf(choice.option);start(0,position)}
+            if(initial!=null){manual=true;queue=listOf(initial.option);start(0,if(vod)history.getLong(c.id.value,0L)else 0L);return@task}
+            val opts=refs.flatMap{ref->try{resolveOptions(ref,vod)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}}.distinctBy{it.url to it.headers}.take(60)
+            if(opts.isEmpty()){status.text="No compatible stream · choose Streams";return@task}
+            queue=opts
+            if(prefs.autoStream || opts.size==1)start(0,if(vod)history.getLong(c.id.value,0L)else 0L)
+            else AlertDialog.Builder(this@MainActivity).setTitle("Choose stream").setItems(opts.mapIndexed{i,o->o.title?:"Stream ${i+1}"}.toTypedArray()){_,i->manual=true;start(i,if(vod)history.getLong(c.id.value,0L)else 0L)}.setNegativeButton("Cancel",null).show()
         }
     }
     private fun savePosition(){ val id=vodId ?: return; val p=player ?: return; if(p.playbackState != Player.STATE_ENDED && p.currentPosition>0) history.edit().putLong(id,p.currentPosition).apply() }
-    private fun release(){savePosition();pictureJob?.cancel();pictureJob=null;val live=liveController;if(live!=null)live.release() else player?.release();liveController=null;player=null;vodId=null}
+    private fun release(){val dialog=streamPickerDialog;streamPickerDialog=null;dialog?.dismiss();streamJob?.cancel();streamJob=null;controlsHideJob?.cancel();controlsHideJob=null;savePosition();pictureJob?.cancel();pictureJob=null;val live=liveController;if(live!=null)live.release() else player?.release();liveController=null;player=null;vodId=null}
     override fun onStop(){super.onStop();savePosition();if(liveController!=null)liveController?.pause() else player?.pause()}
     override fun onStart(){super.onStart();liveController?.resume()}
     override fun onDestroy(){backupPassword?.fill('\u0000');backupPassword=null;job?.cancel();release();super.onDestroy()}
