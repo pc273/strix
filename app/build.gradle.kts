@@ -1,16 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.strix.android.application)
     alias(libs.plugins.strix.android.compose)
     alias(libs.plugins.strix.android.hilt)
 }
 
+val strixVersion = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+
 android {
     namespace = "dev.strix"
 
     defaultConfig {
         applicationId = "dev.strix"
-        versionCode = 4
-        versionName = "0.7.0-dev"
+        versionCode = strixVersion.getProperty("versionCode").toInt()
+        versionName = strixVersion.getProperty("versionName")
     }
 
     buildTypes {

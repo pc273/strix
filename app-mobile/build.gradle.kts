@@ -1,10 +1,14 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.strix.android.application)
     alias(libs.plugins.strix.android.hilt)
 }
+val strixVersion = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+
 android {
     namespace = "dev.strix.mobile"
-    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 8; versionName = "0.7.3-dev" }
+    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = strixVersion.getProperty("versionCode").toInt(); versionName = strixVersion.getProperty("versionName") }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
 }
 dependencies {
