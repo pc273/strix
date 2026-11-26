@@ -46,6 +46,7 @@ class EpgRepositoryImpl
         private val epgDao: EpgProgrammeDao,
         private val okHttpClient: OkHttpClient,
         private val dispatchers: DispatcherProvider,
+        private val tvPreferences: TvPreferences,
     ) : EpgRepository {
         private val xmltvParser = XmltvParser()
         private val cache = ConcurrentHashMap<String, Cached>()
@@ -135,7 +136,7 @@ class EpgRepositoryImpl
                 val ids = channelDao.distinctEpgChannelIds().mapTo(HashSet()) { normalizeEpgId(it) }
                 if (ids.isEmpty()) return@withContext
                 try {
-                    val request = Request.Builder().url(XMLTV_URL).build()
+                    val request = Request.Builder().url(tvPreferences.epgUrl.ifBlank { XMLTV_URL }).build()
                     okHttpClient.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) return@withContext
                         val body = response.body ?: return@withContext
@@ -156,7 +157,11 @@ class EpgRepositoryImpl
                             epgDao.insertBatch(batch)
                             batch.clear()
                         }
-                        GZIPInputStream(body.byteStream()).use { stream ->
+                        val raw = body.byteStream().buffered()
+                        raw.mark(2)
+                        val gzip = raw.read() == 0x1f && raw.read() == 0x8b
+                        raw.reset()
+                        (if (gzip) GZIPInputStream(raw) else raw).use { stream ->
                             xmltvParser.parse(stream, keep = { it in ids }) { programme ->
                                 batch +=
                                     EpgProgrammeEntity(
