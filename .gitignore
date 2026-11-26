@@ -15,3 +15,10 @@ captures/
 # OS / logs
 .DS_Store
 *.log
+
+# Local signing and configuration backups
+*.p12
+*.jks
+*.keystore
+*.strixbackup
+.env

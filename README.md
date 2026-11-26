@@ -2,48 +2,61 @@
 
 # Strix
 
-**A fast, low-memory IPTV player for Android TV.**
+**Lightweight live TV for Android TV and Android phones.**
 
-[![CI](https://github.com/isnow-git/strix/actions/workflows/ci.yml/badge.svg)](https://github.com/isnow-git/strix/actions/workflows/ci.yml)
+[![CI](https://github.com/pc273/strix/actions/workflows/ci.yml/badge.svg)](https://github.com/pc273/strix/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/pc273/strix)](https://github.com/pc273/strix/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF.svg?logo=kotlin)](https://kotlinlang.org)
 [![Android TV](https://img.shields.io/badge/Android%20TV-API%2026%2B-3DDC84.svg?logo=android)](https://developer.android.com/tv)
 
 </div>
 
-> 🦉 **Active development (v0.1.0).** The architecture, module graph and core
-> features are implemented - onboarding, channel import, search, zapping,
-> in-place fullscreen playback, quality grouping and an EPG timeline. The
-> [backlog](https://github.com/isnow-git/strix/issues) tracks what's next; design
-> decisions live in [`docs/adr/`](docs/adr/).
+> This fork of [isnow-git/strix](https://github.com/isnow-git/strix) preserves upstream architecture and attribution. See [the changelog](CHANGELOG.md) for fork-specific changes. Device performance depends on hardware and sources.
 
-`Strix` (owl genus - night vision, fast, lean) is an open-source IPTV player
-built specifically for **low-RAM Android TV hardware** (e.g. budget TCL sets).
-Every decision is driven by two priorities: **runtime performance** (controlled
-memory and network use, no jank) and a **clean, SOLID architecture**.
+Strix combines IPTV playlists and Stremio-compatible live TV addons in one player, with a focus on responsive remote navigation and resource-conscious playback on Android TV. The mobile app doubles as a player and a configuration companion.
 
----
+## Download and install
+
+Get the APKs from [Releases → Latest](https://github.com/pc273/strix/releases/latest) once the first signed release has been published.
+
+| App | Release asset | Purpose |
+| --- | --- | --- |
+| Android TV | `Strix-TV-<version>.apk` | D-pad navigation, numeric channel switching and fullscreen live TV |
+| Android phone | `Strix-Mobile-<version>.apk` | Live playback, channel management and TV configuration |
+
+Android 8.0 (API 26) or newer is required. Sideload the appropriate APK and add your own sources. For updates, use APKs signed with the same release key. Back up your configuration before migrating from an old debug-signed build.
 
 ## Features
 
-- 📺 **M3U / M3U8 playlists** and **Xtream Codes** accounts
-- 🧹 **Smart channel cleanup at import** - country prefixes, codec tags and junk
-  symbols stripped, so a row reads `TF1` instead of `FR - TF1 HEVC`
-- 🏷️ **Quality grouping** - `BeIN Sports 1 FHD` / `HD` / `SD` fold into one
-  channel with selectable variants; `+1` / replay feeds stay distinct
-- 🗂️ **Accurate categories** - classified by canonical id against the
-  [iptv-org](https://github.com/iptv-org/iptv) catalogue, with a keyword
-  classifier as fallback (Sport, News, Cinéma, Séries, Enfants, Musique, Docs…)
-- 🔍 **Instant prefix search** over thousands of channels (SQLite FTS)
-- ⚡ **Smooth zapping** - debounced, cancellable channel switching plus a
-  remote **number keypad** that zaps straight to a channel number
-- 🖼️ **In-place fullscreen preview** with a custom 10-foot player overlay
-  (auto-hide controls, zap, error + retry feedback)
-- 📱 **No-cloud onboarding via QR** - the TV hosts a one-page form on the LAN;
-  your phone scans a QR, fills it in, and submits. No painful remote typing,
-  nothing leaves your network
-- 🗓️ **EPG / program guide** timeline (XMLTV + Xtream)
-- 🧭 D-pad-first **glass** UI built with **Jetpack Compose for TV**
+### Live TV and sources
+
+- M3U/M3U8 playlists, Xtream Codes and Stremio-compatible live TV addons.
+- Group quality variants, keep time-shifted channels distinct and combine alternative sources under one logical channel.
+- Automatic playback failover, configurable fallback order and on-demand stream resolution.
+- Smart bulk source matching with candidate review and undo, plus grouped addon results.
+- XMLTV / Xtream programme guide, channel search and custom groups.
+
+### Android TV
+
+- Remote number keypad with custom channel numbers, favourites and cyclic navigation.
+- Direct fullscreen startup with a selectable startup group.
+- D-pad-first Compose TV interface and storage/cache management.
+
+### Android mobile
+
+- Live TV playback, channel and group management, bulk editing and source discovery.
+- Local QR pairing and encrypted configuration transfer to/from the TV.
+- Password-protected configuration backup and restore.
+
+## Getting started
+
+1. Add your own IPTV playlist or compatible live TV addon in the mobile app or TV setup.
+2. Organize channels into a custom group, assign numbers and optionally add fallback sources.
+3. Pair your TV and phone on the same local network and sync the configuration.
+4. Choose the TV startup group and fullscreen preference for convenient remote-first playback.
+
+Strix does not include playlists, subscriptions or channels. Use sources you are authorized to access. Addon availability, playback and recovery times depend on the provider and device.
 
 ## Tech stack
 
@@ -72,6 +85,7 @@ and `:core:domain`. Hilt wires the implementations (Dependency Inversion).
 
 ```
 :app                  wiring, navigation, start-route gate, global theme
+:app-mobile           mobile playback, configuration, pairing and discovery
 
 :core:model           pure-Kotlin domain models, quality parser, classifier
 :core:common          StrixResult, StrixError, DispatcherProvider
@@ -113,8 +127,8 @@ See [ADR-0002](docs/adr/0002-clean-architecture-and-mvi.md).
 Requirements: JDK 17+, Android SDK with `platform 36` and a recent build-tools.
 
 ```bash
-# Build the debug APK
-./gradlew :app:assembleDebug
+# Build both debug APKs
+./gradlew :app:assembleDebug :app-mobile:assembleDebug
 
 # Install to a connected Android TV / emulator
 ./gradlew :app:installDebug
@@ -156,3 +170,10 @@ Official Releases use a persistent PKCS#12 signing key configured via repository
 Use only the APKs under Releases for normal updates; regular CI artifacts are test builds
 and may have a different signing certificate. Back up the configuration before moving
 from an old debug-signed APK. Never commit or lose the signing key.
+
+
+### Building official releases
+
+Commit source changes directly; no upgrade patch workflow is required. Update `version.properties` and add a corresponding version section to `CHANGELOG.md`. Run **Release signed APKs** from the repository default branch. The workflow requires `STRIX_KEYSTORE_BASE64` and `STRIX_KEYSTORE_PASSWORD` secrets and the `STRIX_CERT_SHA256` repository variable. Use the existing signing key for all releases; never commit credentials. Pull requests and ordinary CI use test signing only.
+
+The fork history was reconstructed from saved development milestones. Commits are grouped by logical changes rather than original upload events; individual intermediate builds have not been certified.

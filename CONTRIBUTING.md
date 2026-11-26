@@ -17,7 +17,7 @@ afterthoughts.
 ## Workflow
 
 1. **One issue per unit of work.** Find or open an issue first.
-2. **Branch** off `main` with a short-lived feature branch:
+2. **Branch** off the default branch with a short-lived feature branch:
    `feat/channels-paging`, `fix/player-leak`, `docs/adr-0007`.
 3. **Commit** using [Conventional Commits](https://www.conventionalcommits.org/):
    - `feat(channels): add paged channel list`
@@ -46,7 +46,9 @@ in the issue before large pivots.
 
 ## Code style
 
-- ktlint + detekt are enforced in CI. Run them locally before pushing.
+- Run the available lint and static-analysis tasks locally before pushing. CI runs shared data unit tests and assembles both APKs.
 - Prefer constructor injection. Keep interfaces small and focused (ISP).
 - Compose: stable/immutable state, stable list `key`s, heavy work in `remember`
   or the ViewModel — never in composition.
+
+Never include playlist credentials, private addon URLs, APK signing keys, or local backups in a commit. Submit source changes directly rather than generated patch files.
