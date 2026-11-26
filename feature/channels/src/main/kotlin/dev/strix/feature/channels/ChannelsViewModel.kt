@@ -137,7 +137,7 @@ class ChannelsViewModel
             val saved = library.value
             groupCache?.takeIf { it.ids == ids && it.revision == revision && it.library === saved }?.let { return it.rows }
             val indexed = saved.associateBy { it.id.value }
-            val rows = ids.mapNotNull { indexed[it] ?: channelRepository.channelById(ChannelId(it)) }
+            val rows = ids.mapNotNull { (indexed[it] ?: channelRepository.channelById(ChannelId(it)))?.let(preferences::numbered) }
             groupCache = GroupCache(ids, revision, saved, rows)
             return rows
         }
@@ -380,7 +380,7 @@ class ChannelsViewModel
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
                     controller.configureBuffer(config?.bufferSeconds ?: 10, config?.lowRam ?: true)
                     // Primary first, then alternate variants. Resolve addon URLs only if needed.
-                    sourceReferences(channel, config)
+                    preferences.prioritise(channel, sourceReferences(channel, config))
                 },
                 resolve = { reference ->
                     if (reference.startsWith("addon:")) {
@@ -388,6 +388,7 @@ class ChannelsViewModel
                         if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(reference, source?.addonUrls.orEmpty()) else emptyList()
                     } else listOf(PlaybackOption(reference))
                 },
+                onWorking = { preferences.remember(channel, it) },
             )
         }
 
@@ -444,6 +445,12 @@ class ChannelsViewModel
         fun zap(number: Int) {
             viewModelScope.launch {
                 val target = channelRepository.channelByNumber(number) ?: return@launch
+                if (target.channelNumber <= 0) {
+                    val group = if (target.id.value in favouriteIds.value) FAVOURITES else customGroups.firstOrNull { target.id.value in it.ids }?.key
+                    if (group != null) { selectedCategory.value = group; query.value = ""; openFullscreen(target, savedChannels(group).indexOfFirst { it.id == target.id }.coerceAtLeast(0)) }
+                    else { openFullscreen(target, 0); mutableLanding.value = null }
+                    return@launch
+                }
                 val current = selectedCategory.value
                 val fav = if (isSavedGroup(current)) savedChannels(current) else emptyList()
                 val leaveCategory = current != null && if (isSavedGroup(current)) fav.none { it.id == target.id } else target.category != current

@@ -32,6 +32,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     var search by remember { mutableStateOf("") }
     var epg by remember { mutableStateOf(vm.preferences.epgUrl) }
     var auto by remember { mutableStateOf(vm.preferences.autoStream) }
+    var lastWorking by remember { mutableStateOf(vm.preferences.preferLastWorking) }
     var fullscreen by remember { mutableStateOf(vm.preferences.startupFullscreen) }
     var startFav by remember { mutableStateOf(vm.preferences.startFavourites) }
     var disabled by remember { mutableStateOf(vm.preferences.disabledAddons) }
@@ -83,6 +84,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 item { GlassButton("Start in favourites: ${if (startFav) "On" else "Off"}", { startFav = !startFav; vm.preferences.startFavourites = startFav }) }
                 item { GlassButton("Cycle channel navigation: ${if (cycle) "On" else "Off"}", { vm.setCycle(!cycle) }) }
                 item { GlassButton("Auto-play first working addon stream: ${if (auto) "On" else "Off"}", { auto = !auto; vm.preferences.autoStream = auto }) }
+                item { GlassButton("Prefer last working source: ${if (lastWorking) "On" else "Off"}", { lastWorking = !lastWorking; vm.preferences.preferLastWorking = lastWorking }) }
                 item { Text("Custom XMLTV EPG URL (XML or GZIP)", color = StrixPalette.OnBackground) }
                 item { MenuField(epg, { epg = it }, { hideKeyboard() }) }
                 item { GlassButton("Save and refresh EPG", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
