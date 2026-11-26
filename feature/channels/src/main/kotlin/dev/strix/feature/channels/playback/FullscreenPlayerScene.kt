@@ -82,6 +82,7 @@ fun FullscreenPlayerScene(
     onBack: () -> Unit,
     onToggle: () -> Unit,
     onChannelStep: (Boolean) -> Unit = {},
+    onOptions: () -> Unit = {},
 ) {
     val progress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
@@ -91,9 +92,11 @@ fun FullscreenPlayerScene(
 
     var overlayVisible by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
+    var okDown by remember { mutableStateOf(false) }
 
     // Show the overlay when opening fullscreen; clear it when leaving.
     LaunchedEffect(expanded) {
+        okDown = false
         overlayVisible = expanded
         if (expanded) interaction++
     }
@@ -159,17 +162,23 @@ fun FullscreenPlayerScene(
                     .focusRequester(focus)
                     .focusable()
                     .onKeyEvent { event ->
+                        if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) okDown = true
+                            if (event.type == KeyEventType.KeyUp && okDown) {
+                                okDown = false
+                                val native = event.nativeKeyEvent
+                                if (!native.isCanceled) {
+                                    if (native.eventTime - native.downTime >= 500L) onOptions()
+                                    else { onToggle(); overlayVisible = true; interaction++ }
+                                }
+                            }
+                            return@onKeyEvent true
+                        }
                         if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (event.key) {
                             Key.Back -> {
                                 // First Back hides the overlay; a second one exits fullscreen.
                                 if (overlayVisible) overlayVisible = false else onBack()
-                                true
-                            }
-                            Key.DirectionCenter, Key.Enter -> {
-                                onToggle()
-                                overlayVisible = true
-                                interaction++
                                 true
                             }
                             Key.DirectionUp, Key.DirectionDown -> {

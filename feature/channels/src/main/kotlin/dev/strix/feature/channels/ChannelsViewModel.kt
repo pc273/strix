@@ -10,6 +10,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.strix.core.common.result.StrixResult
 import dev.strix.core.data.ChannelPagingRepository
 import dev.strix.core.data.TvPreferences
+import dev.strix.core.data.ChannelSources
 import dev.strix.core.model.ChannelId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -158,6 +159,7 @@ class ChannelsViewModel
             preferences.favourites = favouriteIds.value
             customGroups = customGroups.map { it.copy(ids = it.ids - channel.id.value) }
             preferences.groups = customGroups
+            preferences.sourceGroups = (preferences.sourceGroups - channel.id.value).mapValues { (_, ids) -> ids - channel.id.value }.filterValues { it.size >= 2 }
             catalogueRevision.value++
         }
         fun playAuto(channel: Channel) {
@@ -193,7 +195,7 @@ class ChannelsViewModel
                     val found = linkedMapOf<ChannelId, Channel>()
                     val gate = Semaphore(2)
                     coroutineScope {
-                        config?.addonUrls.orEmpty().forEachIndexed { index, url -> launch {
+                        config?.addonUrls.orEmpty().forEachIndexed { index, url -> if (ChannelSources.enabled(url,preferences.disabledAddons,addonClient)) launch {
                             val result = gate.withPermit {
                                 try { addonClient.search(url, index, text.trim()).take(100) }
                                 catch (e: CancellationException) { throw e }
@@ -211,6 +213,14 @@ class ChannelsViewModel
                 } finally { if (generation == addonGeneration) addonBusy.value = false }
             }
         }
+        suspend fun addonSettings(): List<Pair<String,String>> = (credentialStore.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty().mapIndexed { i, url ->
+            addonClient.providerKey(url) to "Addon ${i+1} · ${runCatching { java.net.URI(url).host }.getOrNull().orEmpty()}"
+        }
+        fun setAddonEnabled(key: String, enabled: Boolean) {
+            preferences.disabledAddons = if (enabled) preferences.disabledAddons - key else preferences.disabledAddons + key
+        }
+        private suspend fun sourceReferences(channel: Channel, config: StreamSourceConfig.Combined?): List<String> =
+            ChannelSources.references(channel,preferences.sourceGroups,library.value,channelRepository,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)
         fun loadStreams(channel: Channel) {
             addonJob?.cancel()
             val generation = ++addonGeneration
@@ -220,15 +230,20 @@ class ChannelsViewModel
             addonJob = viewModelScope.launch {
                 try {
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
-                    val refs = if (channel.streamUrl.startsWith("addon:")) listOf(channel.streamUrl) + addonClient.alternateReferences(channel.streamUrl, config?.addonUrls.orEmpty()) else
-                        (listOf(channel.streamUrl) + channelRepository.variants(channel.id).map { it.streamUrl }).distinct()
-                    streamChoices.value = refs.flatMap { ref ->
-                        if (ref.startsWith("addon:")) {
-                            try { addonClient.streams(ref, config?.addonUrls.orEmpty()) }
+                    val refs = sourceReferences(channel, config)
+                    val found = linkedMapOf<Pair<String,Map<String,String>>,PlaybackOption>()
+                    for (ref in refs) {
+                        val options = if (ref.startsWith("addon:")) {
+                            try { addonClient.streams(ref, config?.addonUrls.orEmpty()).map { o -> o.copy(title = "${runCatching { java.net.URI(addonClient.referenceProvider(ref,config?.addonUrls.orEmpty()).orEmpty()).host }.getOrNull().orEmpty()} · ${o.title ?: "Stream"}") } }
                             catch (e: CancellationException) { throw e }
                             catch (e: Exception) { emptyList() }
-                        } else listOf(PlaybackOption(ref))
-                    }.distinctBy { it.url to it.headers }.take(30)
+                        } else listOf(PlaybackOption(ref, title = "IPTV · ${runCatching { java.net.URI(ref).host }.getOrNull().orEmpty()}"))
+                        ensureActive()
+                        if (generation != addonGeneration) return@launch
+                        options.forEach { if (found.size < 120) found.putIfAbsent(it.url to it.headers,it) }
+                        streamChoices.value = found.values.toList()
+                        addonMessage.value = "${found.size} streams · loading remaining sources"
+                    }
                     addonMessage.value = if (streamChoices.value.isEmpty()) "No compatible direct HTTP streams" else "Choose a stream"
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -239,6 +254,7 @@ class ChannelsViewModel
         fun stopAddonBrowse() { addonGeneration++; addonJob?.cancel(); addonBusy.value = false }
         fun focused(): Channel? = focusedChannel.value
         fun playChoice(channel: Channel, option: PlaybackOption) {
+            stopAddonBrowse()
             directChoice = channel to option
             focusedChannel.value = channel
             if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
@@ -364,13 +380,12 @@ class ChannelsViewModel
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
                     controller.configureBuffer(config?.bufferSeconds ?: 10, config?.lowRam ?: true)
                     // Primary first, then alternate variants. Resolve addon URLs only if needed.
-                    if (channel.streamUrl.startsWith("addon:")) listOf(channel.streamUrl) + addonClient.alternateReferences(channel.streamUrl, config?.addonUrls.orEmpty())
-                    else listOf(channel.streamUrl) + channelRepository.variants(channel.id).map { it.streamUrl }
+                    sourceReferences(channel, config)
                 },
                 resolve = { reference ->
                     if (reference.startsWith("addon:")) {
                         val source = credentialStore.current() as? StreamSourceConfig.Combined
-                        addonClient.streams(reference, source?.addonUrls.orEmpty())
+                        if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(reference, source?.addonUrls.orEmpty()) else emptyList()
                     } else listOf(PlaybackOption(reference))
                 },
             )

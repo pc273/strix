@@ -86,6 +86,7 @@ fun ChannelsScreen(
 ) {
     val starting by viewModel.starting.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
+    var streamMenu by remember { mutableStateOf(false) }
     var restoreFocus by remember { mutableIntStateOf(0) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -234,7 +235,7 @@ fun ChannelsScreen(
                 onRefresh = viewModel::refreshCurrent,
                 isRefreshing = state.isRefreshing,
                 menuFocus = menuFocus,
-                onMenu = { exitSearch(); menu = true },
+                onMenu = { exitSearch(); streamMenu = false; menu = true },
                 onSearchDone = { exitSearch() },
             )
             if (categories.isNotEmpty()) {
@@ -335,9 +336,10 @@ fun ChannelsScreen(
             onBack = { viewModel.exitFullscreen(); if (landing == null) restoreFocus++ },
             onToggle = { viewModel.togglePlayPause() },
             onChannelStep = viewModel::cycleChannel,
+            onOptions = { if (viewModel.focused() != null) { streamMenu = true; menu = true } },
         )
 
-        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menu = false }, onSync = { menu = false; onSync() })
+        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menu = false }, onSync = { menu = false; onSync() }, openStreams = streamMenu)
         if (starting) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
         if (!menu) KeypadOverlay(input = keypadInput, tuning = keypadTuning)
     }

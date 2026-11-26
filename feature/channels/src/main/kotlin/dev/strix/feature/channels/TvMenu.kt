@@ -26,14 +26,18 @@ import dev.strix.core.model.Channel
 import dev.strix.feature.channels.components.GlassButton
 
 @Composable
-internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit, onSync: () -> Unit) {
-    var page by remember { mutableStateOf("Menu") }
-    var selected by remember { mutableStateOf<Channel?>(null) }
+internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit, onSync: () -> Unit, openStreams: Boolean = false) {
+    var page by remember { mutableStateOf(if (openStreams) "Streams" else "Menu") }
+    var selected by remember { mutableStateOf<Channel?>(if (openStreams) vm.focused() else null) }
     var search by remember { mutableStateOf("") }
     var epg by remember { mutableStateOf(vm.preferences.epgUrl) }
     var auto by remember { mutableStateOf(vm.preferences.autoStream) }
     var fullscreen by remember { mutableStateOf(vm.preferences.startupFullscreen) }
     var startFav by remember { mutableStateOf(vm.preferences.startFavourites) }
+    var disabled by remember { mutableStateOf(vm.preferences.disabledAddons) }
+    var installed by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
+    LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings() }
+    LaunchedEffect(Unit) { if (openStreams) selected?.let(vm::loadStreams) }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
@@ -48,7 +52,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     fun goBack() {
         hideKeyboard()
         vm.stopAddonBrowse()
-        if (page == "Menu") onClose()
+        if (page == "Menu" || (openStreams && page == "Streams")) onClose()
         else if (page == "Channel" || page == "Streams") { page = "Addons"; selected = null }
         else page = "Menu"
     }
@@ -65,6 +69,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
             "Menu" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { GlassButton("Settings", { page = "Settings" }) }
                 item { GlassButton("Search addon catalogues", { page = "Addons" }) }
+                item { GlassButton("Manage addons", { page = "Manage addons" }) }
                 item { GlassButton("Library (${library.size})", { page = "Library" }) }
                 item { GlassButton("Toggle favourite: ${vm.focused()?.label.orEmpty()}", { vm.toggleFavourite() }) }
                 item { GlassButton("Available streams for current channel", { vm.focused()?.let { selected = it; page = "Streams"; vm.loadStreams(it) } }) }
@@ -81,6 +86,13 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 item { Text("Custom XMLTV EPG URL (XML or GZIP)", color = StrixPalette.OnBackground) }
                 item { MenuField(epg, { epg = it }, { hideKeyboard() }) }
                 item { GlassButton("Save and refresh EPG", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
+            }
+            "Manage addons" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(installed, key = { it.first }) { (key, label) ->
+                    GlassButton("$label: ${if (key in disabled) "Disabled" else "Enabled"}", {
+                        vm.setAddonEnabled(key, key in disabled); disabled = vm.preferences.disabledAddons
+                    })
+                }
             }
             "Addons", "Library" -> {
                 if (page == "Addons") {
@@ -105,7 +117,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 if (library.any { it.id == channel.id }) GlassButton("Remove from Library", { vm.removeAddon(channel); page = "Library" })
             }
             "Streams" -> selected?.let { channel ->
-                Text(if (busy) "Loading…" else message, color = StrixPalette.Muted)
+                Text(message, color = StrixPalette.Muted)
                 GlassButton("Auto-play first working stream", { vm.playAuto(channel); onPlay() })
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(choices.size) { i -> val option = choices[i]; GlassButton(option.title ?: "Stream ${i + 1}", { vm.playChoice(channel, option); onPlay() }) }
