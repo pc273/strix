@@ -42,7 +42,7 @@ class StreamPlaybackController(
     private var activeReference: String? = null
     private var onWorkingReference: ((String) -> Unit)? = null
     private var reportedReference: String? = null
-    private val tried = HashSet<PlaybackOption>()
+    private val tried = HashSet<Pair<String, Map<String, String>>>()
     private var retryCount = 0
     private var recovering = false
     private var wantsPlayback = true
@@ -166,7 +166,7 @@ class StreamPlaybackController(
         while (id == generation) {
             while (optionIndex < options.size) {
                 val candidate = options[optionIndex++]
-                if (!tried.add(candidate)) continue
+                if (!tried.add(candidate.url to candidate.headers)) continue
                 if (start(candidate)) return
             }
             if (refIndex >= refs.size) { unavailable(); return }
