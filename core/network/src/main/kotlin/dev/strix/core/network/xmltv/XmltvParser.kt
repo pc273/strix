@@ -4,6 +4,8 @@ import android.util.Xml
 import dev.strix.core.model.epg.normalizeEpgId
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.time.DateTimeException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -36,7 +38,10 @@ class XmltvParser {
         onProgramme: suspend (XmltvProgramme) -> Unit,
     ) {
         val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
         parser.setInput(input, null)
+        val context = currentCoroutineContext()
+        var events = 0
 
         var channel: String? = null
         var startSec = 0L
@@ -48,14 +53,15 @@ class XmltvParser {
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
+            if (++events % 256 == 0) context.ensureActive()
             when (event) {
                 XmlPullParser.START_TAG ->
                     when (parser.name) {
                         TAG_PROGRAMME -> {
                             val norm = normalizeEpgId(parser.getAttributeValue(null, "channel") ?: "")
                             channel = norm.takeIf { it.isNotEmpty() && keep(it) }
-                            startSec = parseTime(parser.getAttributeValue(null, "start"))
-                            stopSec = parseTime(parser.getAttributeValue(null, "stop"))
+                            startSec = if (channel != null) parseTime(parser.getAttributeValue(null, "start")) else 0L
+                            stopSec = if (channel != null) parseTime(parser.getAttributeValue(null, "stop")) else 0L
                             title = null
                             description = null
                         }
@@ -63,8 +69,8 @@ class XmltvParser {
                         TAG_DESC -> if (channel != null) inDesc = true
                     }
                 XmlPullParser.TEXT -> {
-                    if (inTitle && title == null) title = parser.text?.trim()
-                    if (inDesc && description == null) description = parser.text?.trim()
+                    if (inTitle && title == null) title = parser.text?.take(256)?.trim()
+                    if (inDesc && description == null) description = parser.text?.take(1024)?.trim()
                 }
                 XmlPullParser.END_TAG ->
                     when (parser.name) {

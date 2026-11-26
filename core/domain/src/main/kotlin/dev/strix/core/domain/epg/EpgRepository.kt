@@ -24,4 +24,8 @@ interface EpgRepository {
      * Safe to call after each catalogue import; a no-op on failure.
      */
     suspend fun refresh()
+
+    /** Explicit user maintenance, never invoked during app startup. */
+    suspend fun cachedProgrammeCount(): Int = 0
+    suspend fun clearCache() {}
 }

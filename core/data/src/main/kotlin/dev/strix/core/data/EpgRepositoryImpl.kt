@@ -54,6 +54,19 @@ class EpgRepositoryImpl
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?): Boolean = size > 256
         }
         private val refreshLock = Mutex()
+        private var cacheEpoch = 0L
+
+        override suspend fun cachedProgrammeCount(): Int = withContext(dispatchers.io) { epgDao.count() }
+
+        override suspend fun clearCache() = withContext(dispatchers.io) {
+            refreshLock.withLock {
+                epgDao.clear()
+                invalidateMemoryCache()
+            }
+        }
+
+        private fun invalidateMemoryCache() = synchronized(cache) { cacheEpoch++; cache.clear() }
+
 
         override suspend fun nowNext(channel: Channel): NowNext? =
             withContext(dispatchers.io) {
@@ -66,8 +79,11 @@ class EpgRepositoryImpl
                 val refSec = now() / 1000 - offsetHours * SECONDS_PER_HOUR
                 val epgId = row.epgChannelId ?: channelDao.epgSibling(row.epgBaseKey)?.epgChannelId
 
+                val epoch = synchronized(cache) { cacheEpoch }
                 val nowNext = fromXmltv(epgId, refSec) ?: fromProvider(row, offsetHours, refSec)
-                if (nowNext != null) synchronized(cache) { cache[id] = Cached(nowNext, now() + TTL_MS) }
+                if (nowNext != null) synchronized(cache) {
+                    if (epoch == cacheEpoch) cache[id] = Cached(nowNext, now() + TTL_MS)
+                }
                 nowNext
             }
 
@@ -151,7 +167,8 @@ class EpgRepositoryImpl
                         // buffer never holds more than INSERT_BATCH rows, so the whole
                         // guide (thousands of programmes) is never in RAM at once. The old
                         // guide is cleared only when the first batch is ready, so a
-                        // failed/empty download leaves the previous one intact.
+                        // failure before the first batch leaves the previous one intact.
+                        // A later failure may leave a partial guide; refresh again to recover.
                         val batch = ArrayList<EpgProgrammeEntity>(INSERT_BATCH)
                         var cleared = false
                         var accepted = 0
@@ -170,7 +187,7 @@ class EpgRepositoryImpl
                         val gzip = raw.read() == 0x1f && raw.read() == 0x8b
                         raw.reset()
                         (if (gzip) GZIPInputStream(raw) else raw).use { stream ->
-                            xmltvParser.parse(stream, keep = { it in ids }) { programme ->
+                            xmltvParser.parse(GuideByteLimit(stream, MAX_GUIDE_BYTES), keep = { it in ids }) { programme ->
                                 if (accepted >= MAX_EPG_ROWS || programme.stopSec <= earliest || programme.startSec >= latest || programme.stopSec <= programme.startSec) return@parse
                                 accepted++
                                 batch +=
@@ -185,10 +202,14 @@ class EpgRepositoryImpl
                             }
                         }
                         flush()
-                        if (cleared) synchronized(cache) { cache.clear() }
+                        if (cleared) invalidateMemoryCache()
                     }
                 } catch (ignored: IOException) {
-                    // No XMLTV this time; the provider fallback still serves EPG.
+                    invalidateMemoryCache()
+                } catch (ignored: org.xmlpull.v1.XmlPullParserException) {
+                    invalidateMemoryCache()
+                } catch (ignored: IllegalArgumentException) {
+                    invalidateMemoryCache()
                 }
             } }
 
@@ -237,6 +258,7 @@ class EpgRepositoryImpl
             const val AROUND_LIMIT = 6
             const val INSERT_BATCH = 500
             const val MAX_EPG_ROWS = 100_000
+            const val MAX_GUIDE_BYTES = 96L * 1024 * 1024
             const val TTL_MS = 5 * 60 * 1000L
             const val SECONDS_PER_HOUR = 3600L
             const val XMLTV_URL = "https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz"
