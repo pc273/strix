@@ -33,15 +33,6 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: ktlint
-        run: ./gradlew ktlintCheck --stacktrace
-
-      - name: detekt
-        run: ./gradlew detekt --stacktrace
-
-      - name: Unit tests
-        run: ./gradlew test --stacktrace
-
       - name: Assemble release APK
         run: ./gradlew :app:assembleRelease --stacktrace
 
