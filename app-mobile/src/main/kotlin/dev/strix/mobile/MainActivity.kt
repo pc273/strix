@@ -24,6 +24,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dev.strix.core.data.TvPreferences
+import dev.strix.core.data.ChannelSources
+import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.core.data.ChannelGroup
 import coil3.load
 import coil3.request.*
@@ -38,6 +40,7 @@ import dev.strix.core.network.addon.AddonClient
 import dev.strix.core.player.StrixPlayerFactory
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
 import org.json.JSONObject
 import javax.inject.Inject
@@ -55,6 +58,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
     private var player: ExoPlayer? = null
+    private var liveController: StreamPlaybackController? = null
+    private var pictureJob: Job? = null
     private var page = "home"
     private var backAction: () -> Unit = { home() }
     private fun goBack() {
@@ -285,6 +290,7 @@ class MainActivity : ComponentActivity() {
                 prefs.epgUrl = e; prefs.startupFullscreen = full.isChecked; prefs.startFavourites = fav.isChecked; prefs.cycle = cycle.isChecked; prefs.autoStream = auto.isChecked
                 status.text = "Saved. Use Sync TV to send settings."
             } }
+            button(body,"Manage addons") { manageAddons() }
             button(body,"Refresh EPG") { task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" } }
             status.text = "Changes are local until you sync."
         }
@@ -314,7 +320,7 @@ class MainActivity : ComponentActivity() {
             list.adapter = null
             task("Searching…") {
                 val source = credentials.current() as? StreamSourceConfig.Combined
-                val urls = source?.addonUrls.orEmpty()
+                val urls = source?.addonUrls.orEmpty().filter { ChannelSources.enabled(it,prefs.disabledAddons,addons) }
                 if(urls.isEmpty()) { status.text="Add a live catalogue addon in Settings"; return@task }
                 val found = linkedMapOf<ChannelId,Channel>()
                 val gate = Semaphore(3)
@@ -348,14 +354,76 @@ class MainActivity : ComponentActivity() {
         val list=ListView(this);body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
         task("Loading seasons and episodes…") {
             val source=credentials.current() as? StreamSourceConfig.Combined
-            val videos=addons.episodes(c.streamUrl,source?.addonUrls.orEmpty())
+            val urls=source?.addonUrls.orEmpty()
+            val videos=if(ChannelSources.allowed(c.streamUrl,urls,prefs.disabledAddons,addons)) addons.episodes(c.streamUrl,urls) else emptyList()
             showChannels(list,videos){play(it,true){episodes(c,returnTo)}}
             status.text=if(videos.isEmpty()) "No episode metadata from this addon" else "${videos.size} episodes"
+        }
+    }
+    private fun manageAddons() {
+        val body=screen("manageAddons","Manage addons"); backAction={settings()}
+        task("Loading addons…") {
+            val urls=(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty()
+            urls.forEachIndexed { i,url ->
+                val key=addons.providerKey(url)
+                val label="Addon ${i+1} · ${runCatching { java.net.URI(url).host }.getOrNull().orEmpty()}"
+                toggle(body,label,key !in prefs.disabledAddons).setOnCheckedChangeListener { _, enabled ->
+                    prefs.disabledAddons=if(enabled) prefs.disabledAddons-key else prefs.disabledAddons+key
+                    searchCache.clear(); status.text="Saved · sync to TV when ready"
+                }
+            }
+            status.text=if(urls.isEmpty()) "Add manifest URLs in Settings first" else "Disabled addons are skipped in search and stream resolution."
+        }
+    }
+    private fun mergeInto(source: Channel, returnTo: () -> Unit) {
+        val body=screen("merge","Merge ${source.label} into channel",false); backAction=returnTo
+        val q=field(body,"Find primary channel",source.label)
+        val list=ListView(this)
+        fun load()=task("Finding channels…") {
+            val query=q.text.toString().trim()
+            val rows=(repository.observeChannels(query.takeIf{it.isNotBlank()}).first()+prefs.library.filter{query.isBlank() || it.label.contains(query,true)})
+                .distinctBy{it.id}.filter{it.id!=source.id}
+            showChannels(list,rows){target ->
+                AlertDialog.Builder(this@MainActivity).setTitle("Merge into ${target.label}?")
+                    .setMessage("Use this channel as the collection entry and add ${source.label} as a fallback. Only merge matching language and channel variants.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Merge"){_,_ ->
+                        val old=prefs.sourceGroups; val anchor=target.id.value; val id=source.id.value
+                        val ids=((old[anchor]?:listOf(anchor))+(old[id]?:listOf(id))).distinct()
+                        val updated=(old-id)+(anchor to ids)
+                        if(runCatching{ChannelSources.validate(updated)}.isFailure){status.text="Source is already merged elsewhere or the source limit was reached";return@setPositiveButton}
+                        if(!saveAddon(source)||!saveAddon(target))return@setPositiveButton
+                        prefs.sourceGroups=updated
+                        val replaced=old[id]?:listOf(id)
+                        fun remap(values:List<String>)=values.map{if(it in replaced)anchor else it}.distinct()
+                        prefs.favourites=remap(prefs.favourites);prefs.groups=prefs.groups.map{it.copy(ids=remap(it.ids))}
+                        if(prefs.lastId?.let { it in replaced } == true)prefs.lastId=anchor
+                        sourceEditor(target,returnTo)
+                    }.show()
+            }
+            status.text="${rows.size} matching channels"
+        }
+        button(body,"Find channel"){load()};body.addView(list,LinearLayout.LayoutParams(-1,0,1f));load()
+    }
+    private fun sourceEditor(c:Channel,returnTo:()->Unit){
+        val body=screen("sources","Sources · ${c.label}");backAction=returnTo
+        task("Loading sources…"){
+            val anchor=c.id.value;val ids=prefs.sourceGroups[anchor]?:listOf(anchor)
+            val rows=groupChannels(ids).associateBy{it.id.value}
+            fun save(next:List<String>){prefs.sourceGroups=if(next.size<2)prefs.sourceGroups-anchor else prefs.sourceGroups+(anchor to next);sourceEditor(c,returnTo)}
+            ids.forEachIndexed{i,id ->
+                val row=rows[id];body.addView(TextView(this@MainActivity).apply{setTextColor(Color.WHITE);text="${i+1}. ${row?.label?:"Unavailable channel"} · ${row?.group?:"IPTV"}"})
+                if(i>0)button(body,"Move up"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i-1);save(next)}
+                if(i<ids.lastIndex)button(body,"Move down"){val next=ids.toMutableList();java.util.Collections.swap(next,i,i+1);save(next)}
+                if(id!=anchor)button(body,"Remove fallback"){save(ids-id)}
+            }
+            status.text="Top source is tried first. Search for another channel and use Merge to add it."
         }
     }
     private fun channel(c: Channel, returnTo: () -> Unit = { home() }) {
         val body = screen("channel",c.label); backAction=returnTo
         button(body,"Play") { play(c,false){channel(c,returnTo)} }
+        button(body,"Merge as source into another channel") { mergeInto(c){channel(c,returnTo)} }
+        button(body,"Manage playback sources") { sourceEditor(c){channel(c,returnTo)} }
         button(body,if (c.id.value in prefs.favourites) "Remove favourite" else "Add favourite") {
             if (c.id.value in prefs.favourites) prefs.favourites = prefs.favourites - c.id.value
             else { if(!saveAddon(c)) return@button; prefs.favourites = prefs.favourites + c.id.value }
@@ -388,10 +456,20 @@ class MainActivity : ComponentActivity() {
         val view = PlayerView(this); body.addView(view,LinearLayout.LayoutParams(-1,0,1f))
         task("Resolving stream…") {
             val source=credentials.current() as? StreamSourceConfig.Combined
-            val opts=if(c.streamUrl.startsWith("addon:")) {
-                val refs=listOf(c.streamUrl)+addons.alternateReferences(c.streamUrl,source?.addonUrls.orEmpty()); val found=mutableListOf<PlaybackOption>()
-                for(ref in refs) { try { found+=addons.streams(ref,source?.addonUrls.orEmpty(),allowMetadataFallback=!vod) } catch(e:CancellationException){throw e}catch(_:Exception){} }; found.distinctBy { it.url to it.headers }.take(30)
-            } else (listOf(c.streamUrl)+repository.variants(c.id).map{it.streamUrl}).distinct().map{PlaybackOption(it)}
+            val urls=source?.addonUrls.orEmpty()
+            val refs=if(vod) (listOf(c.streamUrl)+addons.alternateReferences(c.streamUrl,urls)).filter{ChannelSources.allowed(it,urls,prefs.disabledAddons,addons)}
+                else ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons)
+            suspend fun resolve(ref:String):List<PlaybackOption> = if(ref.startsWith("addon:")) {
+                if(ChannelSources.allowed(ref,urls,prefs.disabledAddons,addons)) addons.streams(ref,urls,allowMetadataFallback=!vod) else emptyList()
+            } else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
+            if(!vod && prefs.autoStream){
+                val p=factory.createPreview();player=p;view.player=p
+                val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource);liveController=controller
+                controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
+                pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream"}}}
+                controller.play(c.id.value,{refs},{resolve(it)});return@task
+            }
+            val opts=refs.flatMap{ref->try{resolve(ref)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}}.distinctBy{it.url to it.headers}.take(60)
             if(opts.isEmpty()){ status.text="No compatible stream"; return@task }
             val p=if(vod)factory.create() else factory.createPreview(); player=p; view.player=p; vodId=if(vod)c.id.value else null
             var index=0
@@ -401,7 +479,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun savePosition(){ val id=vodId ?: return; val p=player ?: return; if(p.playbackState != Player.STATE_ENDED && p.currentPosition>0) history.edit().putLong(id,p.currentPosition).apply() }
-    private fun release(){savePosition();player?.release();player=null;vodId=null}
-    override fun onStop(){super.onStop();savePosition();player?.pause()}
+    private fun release(){savePosition();pictureJob?.cancel();pictureJob=null;val live=liveController;if(live!=null)live.release() else player?.release();liveController=null;player=null;vodId=null}
+    override fun onStop(){super.onStop();savePosition();if(liveController!=null)liveController?.pause() else player?.pause()}
+    override fun onStart(){super.onStart();liveController?.resume()}
     override fun onDestroy(){job?.cancel();release();super.onDestroy()}
 }
