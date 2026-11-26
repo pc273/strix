@@ -39,6 +39,9 @@ class StreamPlaybackController(
     private var options = emptyList<PlaybackOption>()
     private var optionIndex = 0
     private var active: PlaybackOption? = null
+    private var activeReference: String? = null
+    private var onWorkingReference: ((String) -> Unit)? = null
+    private var reportedReference: String? = null
     private val tried = HashSet<PlaybackOption>()
     private var retryCount = 0
     private var recovering = false
@@ -66,7 +69,12 @@ class StreamPlaybackController(
                 Player.STATE_ENDED -> recover()
             }
         }
-        override fun onIsPlayingChanged(isPlaying: Boolean) { mutableIsPlaying.value = isPlaying }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            mutableIsPlaying.value = isPlaying
+            if (isPlaying && active != null && !recovering && refs.size > 1) activeReference?.let { ref ->
+                if (reportedReference != ref) { reportedReference = ref; runCatching { onWorkingReference?.invoke(ref) } }
+            }
+        }
         override fun onPlayerError(error: PlaybackException) { recover() }
     }
 
@@ -113,11 +121,13 @@ class StreamPlaybackController(
         requestKey: String,
         references: suspend () -> List<String>,
         resolve: suspend (String) -> List<PlaybackOption>,
+        onWorking: ((String) -> Unit)? = null,
     ) {
         if (requestKey == key) return
         key = requestKey
         referenceProvider = references
         resolver = resolve
+        onWorkingReference = onWorking
         restart()
     }
 
@@ -131,6 +141,8 @@ class StreamPlaybackController(
         player.stop()
         applySpeed(1f)
         refs = emptyList()
+        activeReference = null
+        reportedReference = null
         options = emptyList()
         refIndex = 0
         optionIndex = 0
@@ -159,6 +171,7 @@ class StreamPlaybackController(
             }
             if (refIndex >= refs.size) { unavailable(); return }
             val ref = refs[refIndex++]
+            activeReference = ref
             val resolved = try { resolver?.invoke(ref).orEmpty() }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { emptyList() }
