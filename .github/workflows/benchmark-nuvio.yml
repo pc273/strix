@@ -1,0 +1,273 @@
+name: Benchmark Strix vs NuvioPlusIPTV
+on:
+  workflow_dispatch:
+    inputs:
+      stock_ref:
+        description: 'Stock isnow-git/strix branch, tag or commit (pin SHA for repeatability)'
+        default: main
+        required: true
+      candidate_ref:
+        description: 'Candidate branch, tag or SHA (blank uses workflow branch)'
+        default: ''
+        required: false
+      nuvio_tag:
+        description: 'NuvioPlusIPTV release tag (default pinned to 1.2.0-beta.4.2)'
+        default: 1.2.0-beta.4.2
+        required: true
+      repetitions:
+        description: 'Cold starts per app per round (3–10)'
+        default: '5'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: strix-nuvio-benchmark
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: isnow-git/strix
+          ref: ${{ inputs.stock_ref }}
+          path: stock
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_ref || github.ref_name }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build both release APKs independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d candidate/app-mobile || { echo 'Candidate does not contain the mobile module. Commit the V7 upgrade first.'; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/apks" "$GITHUB_WORKSPACE/report"
+          for variant in stock candidate; do
+            cd "$GITHUB_WORKSPACE/$variant"
+            git rev-parse HEAD > "$GITHUB_WORKSPACE/report/$variant-revision.txt"
+            # Strix redirects module outputs to a shared directory outside its checkout.
+            rm -rf "$HOME/.strix-build/strix"
+            chmod +x gradlew
+            ./gradlew --no-daemon :app:assembleRelease --stacktrace
+            mapfile -t files < <(find "$HOME/.strix-build/strix/app/outputs/apk/release" -maxdepth 1 -name '*.apk' -type f)
+            test "${#files[@]}" -eq 1
+            cp "${files[0]}" "$GITHUB_WORKSPACE/apks/$variant.apk"
+          done
+      - name: Download official NuvioPlusIPTV universal release
+        env:
+          NUVIO_TAG: ${{ inputs.nuvio_tag }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYDOWNLOAD'
+          import os, json, urllib.request, re, hashlib, shutil
+          from pathlib import Path
+          tag = os.environ['NUVIO_TAG']
+          if not re.fullmatch(r'[A-Za-z0-9._-]+', tag):
+              raise ValueError('Invalid release tag')
+          repo = 'homelessbrian/NuvioPlusIPTV'
+          req = urllib.request.Request(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', headers={'Authorization': 'Bearer '+os.environ['GH_TOKEN'], 'Accept':'application/vnd.github+json','User-Agent':'Strix-Benchmark'})
+          with urllib.request.urlopen(req, timeout=30) as response:
+              release=json.load(response)
+          matches=[a for a in release['assets'] if a['name'].lower().endswith('.apk') and 'universal' in a['name'].lower()]
+          if len(matches)!=1:
+              raise RuntimeError('Expected one universal APK: '+str([a['name'] for a in release['assets']]))
+          asset=matches[0]; url=asset['browser_download_url']
+          if not url.startswith(f'https://github.com/{repo}/releases/download/'):
+              raise ValueError('Unexpected release URL')
+          path=Path('apks/nuvio.apk')
+          with urllib.request.urlopen(url, timeout=120) as response, path.open('wb') as f:
+              shutil.copyfileobj(response,f)
+          with path.open('rb') as f:
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+          expected=asset.get('digest')
+          if tag=='1.2.0-beta.4.2':
+              expected='sha256:f15abff0f96a4cd4ae7d4fc2ba205187b36fbf3f6a4f587b1ccce908575edc7c'
+          if expected and expected!='sha256:'+digest:
+              raise RuntimeError('APK SHA-256 mismatch')
+          Path('report/nuvio-revision.txt').write_text(tag+'\n')
+          Path('report/nuvio-release.json').write_text(json.dumps({'tag':tag,'asset':asset['name'],'url':url,'sha256':digest,'expected_digest':expected,'bytes':path.stat().st_size},indent=2))
+          PYDOWNLOAD
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write external benchmark harness
+        shell: bash
+        run: |
+          cat > "$GITHUB_WORKSPACE/benchmark.py" <<'PY'
+          import csv, json, os, re, statistics, subprocess, time, zipfile
+          from pathlib import Path
+          root = Path(os.environ['GITHUB_WORKSPACE'])
+          report = root / 'report'
+          package = None
+          component = None
+          variants = ('stock','candidate','nuvio')
+          # Discover application IDs from the actual APKs, not hard-coded assumptions.
+          sdk = Path(os.environ.get('ANDROID_SDK_ROOT') or os.environ['ANDROID_HOME'])
+          aapt_candidates = sorted(sdk.glob('build-tools/*/aapt'), reverse=True)
+          if not aapt_candidates:
+              raise RuntimeError('Android SDK aapt not found')
+          def apk_info(variant):
+              apk = root/'apks'/f'{variant}.apk'
+              info = subprocess.check_output([str(aapt_candidates[0]),'dump','badging',str(apk)],text=True)
+              (report/f'{variant}-apk-info.txt').write_text(info)
+              package_match = re.search(r"^package: name='([^']+)'",info,re.M)
+              if not package_match:
+                  raise RuntimeError('Cannot identify APK package: '+variant)
+              with zipfile.ZipFile(apk) as z:
+                  abis = sorted({n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')})
+              return package_match.group(1), abis
+          metadata={v:apk_info(v) for v in variants}
+          repeats = int(os.environ['REPETITIONS'])
+          if not 3 <= repeats <= 10:
+              raise ValueError('repetitions must be 3–10')
+          def adb(*args, check=True):
+              p = subprocess.run(['adb', *args], text=True, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=90)
+              if check and p.returncode:
+                  raise RuntimeError(p.stdout)
+              return p.stdout
+          def raw(name, content):
+              (report / name).write_text(content, encoding='utf-8')
+          def launch(allow_missing=False):
+              result = adb('shell','am','start','-W','-n',component)
+              if not re.search(r'Status:\s*ok\b', result) or 'Error:' in result:
+                  raise RuntimeError(result)
+              m = re.search(r'^TotalTime:\s*(\d+)', result, re.M)
+              if not m and not allow_missing:
+                  raise RuntimeError('Missing TotalTime: ' + result)
+              return (int(m.group(1)) if m else None), result
+          def alive():
+              return adb('shell','pidof',package,check=False).strip()
+          def memory():
+              result = adb('shell','dumpsys','meminfo',package)
+              m = re.search(r'TOTAL PSS:\s*(\d+)',result)
+              if not m:
+                  m = re.search(r'^\s*TOTAL\s+(\d+)',result,re.M)
+              return (int(m.group(1)) if m else None), result
+          def foreground():
+              info = adb('shell','dumpsys','activity','activities')
+              lines = [x for x in info.splitlines() if 'ResumedActivity' in x or 'topResumedActivity' in x]
+              if not any(package+'/' in x for x in lines):
+                  raise RuntimeError('App not foreground: ' + '\n'.join(lines))
+          rows = []
+          # Forward/reverse order reduces test-order bias. Each installation starts clean.
+          raw('device.txt', adb('shell','getprop') + '\n' + adb('shell','cat','/proc/meminfo'))
+          for setting in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):
+              adb('shell','settings','put','global',setting,'0')
+          device_abis=adb('shell','getprop','ro.product.cpu.abilist').strip().split(',')
+          for v,(pkg,abis) in metadata.items():
+              if abis and not set(abis).intersection(device_abis):
+                  raise RuntimeError(f'{v}: APK ABIs {abis} incompatible with emulator {device_abis}')
+          for round_no, order in enumerate((variants,tuple(reversed(variants))),1):
+              for variant in order:
+                  prefix = f'{round_no}-{variant}'
+                  package, _ = metadata[variant]
+                  # Uninstall all benchmark apps so no other candidate can remain active.
+                  for pkg in {m[0] for m in metadata.values()}:
+                      adb('uninstall',pkg,check=False)
+                  install = adb('install',str(root/'apks'/f'{variant}.apk'))
+                  if 'Success' not in install:
+                      raise RuntimeError(install)
+                  # Resolve the TV launcher dynamically; fallback to the regular launcher.
+                  component = None
+                  for category in ('android.intent.category.LEANBACK_LAUNCHER','android.intent.category.LAUNCHER'):
+                      resolved = adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c',category,package,check=False)
+                      matches = [x.strip() for x in resolved.splitlines() if x.strip().startswith(package+'/')]
+                      if matches:
+                          component=matches[-1]; break
+                  if not component:
+                      raise RuntimeError(f'No launchable TV activity for {variant}: {resolved}')
+                  raw(prefix+'-component.txt',component)
+                  time.sleep(3)
+                  first, detail = launch()
+                  raw(prefix+'-first-launch.txt',detail)
+                  time.sleep(3); foreground()
+                  rows.append(dict(round=round_no,variant=variant,trial=0,mode='first',total_ms=first,pss_kib=None))
+                  for trial in range(1,repeats+1):
+                      adb('shell','am','force-stop',package)
+                      time.sleep(1)
+                      total, detail = launch()
+                      raw(f'{prefix}-cold-{trial}.txt',detail)
+                      time.sleep(3); foreground()
+                      pss, detail = memory()
+                      raw(f'{prefix}-memory-{trial}.txt',detail)
+                      rows.append(dict(round=round_no,variant=variant,trial=trial,mode='cold',total_ms=total,pss_kib=pss))
+                      # Home then resume the same activity: hot resume, not a cold start.
+                      before = alive()
+                      adb('shell','input','keyevent','KEYCODE_HOME'); time.sleep(1)
+                      hot, detail = launch(allow_missing=True)
+                      raw(f'{prefix}-hot-{trial}.txt',detail)
+                      time.sleep(1); foreground()
+                      if hot is not None and before and before == alive():
+                          rows.append(dict(round=round_no,variant=variant,trial=trial,mode='hot',total_ms=hot,pss_kib=None))
+                  raw(prefix+'-gfxinfo.txt',adb('shell','dumpsys','gfxinfo',package))
+                  pid = alive().split()
+                  if pid:
+                      raw(prefix+'-cpu.txt',adb('shell','top','-b','-n','3','-d','1','-p',pid[0],check=False))
+                  adb('shell','am','force-stop',package)
+                  adb('uninstall',package)
+                  with (report/'samples.csv').open('w',newline='') as f:
+                      w=csv.DictWriter(f,fieldnames=['round','variant','trial','mode','total_ms','pss_kib']); w.writeheader(); w.writerows(rows)
+          with (report/'samples.csv').open('w',newline='') as f:
+              w=csv.DictWriter(f,fieldnames=['round','variant','trial','mode','total_ms','pss_kib']); w.writeheader(); w.writerows(rows)
+          summary = {}
+          for v in variants:
+              subset=[x for x in rows if x['variant']==v]
+              cold=[x['total_ms'] for x in subset if x['mode']=='cold']
+              hot=[x['total_ms'] for x in subset if x['mode']=='hot']
+              first=[x['total_ms'] for x in subset if x['mode']=='first']
+              mem=[x['pss_kib']/1024 for x in subset if x['pss_kib'] is not None]
+              summary[v]={'first launch (ms)':statistics.median(first),'cold median (ms)':statistics.median(cold),
+                          'cold max (ms)':max(cold),'hot median (ms)':statistics.median(hot) if hot else None,
+                          'idle PSS median (MiB)':statistics.median(mem) if mem else None,
+                          'APK size (MiB)':(root/'apks'/f'{v}.apk').stat().st_size/1048576}
+          raw('summary.json',json.dumps(summary,indent=2))
+          lines=['# Strix TV benchmark','', 'Android TV emulator, Android 11 x86, 2 cores, 2 GiB RAM; clean onboarding screen, no playlist or playback.', '',
+                 '| Metric | Stock Strix | Candidate Strix | NuvioPlusIPTV | Candidate vs Nuvio |','|---|---:|---:|---:|---:|']
+          def fmt(x): return 'N/A' if x is None else f'{x:.2f}'
+          for key,a in summary['stock'].items():
+              b=summary['candidate'][key]; n=summary['nuvio'][key]; change='N/A' if n in (None,0) or b is None else f'{100*(b/n-1):+.1f}%'
+              lines.append(f'| {key} | {fmt(a)} | {fmt(b)} | {fmt(n)} | {change} |')
+          lines+=['','Negative change = lower time, memory or APK size. Hot launch may report 0 ms; a percentage is then unavailable.', '',
+                  'Stock commit: '+(report/'stock-revision.txt').read_text().strip(),
+                  'Candidate commit: '+(report/'candidate-revision.txt').read_text().strip(),
+                  'NuvioPlusIPTV release: '+(report/'nuvio-revision.txt').read_text().strip(), '',
+                  'NuvioPlusIPTV uses the universal APK (includes multiple CPU architectures); APK download size is not an ABI-matched installed-size comparison.',
+                  'Raw memory, CPU and gfxinfo snapshots are included. No channel-switch, first video frame, installed data size or actual TV boot measurement.',
+                  'This test uses fresh installs and does not force ART speed compilation. Actual hardware, configured playback and profile-guided compilation may differ.']
+          content='\n'.join(lines)+'\n'; raw('summary.md',content)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(content)
+          PY
+      - name: Run benchmarks on Android TV emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          REPETITIONS: ${{ inputs.repetitions }}
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          cores: 2
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          script: python3 "$GITHUB_WORKSPACE/benchmark.py"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-nuvio-benchmark-report
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14
