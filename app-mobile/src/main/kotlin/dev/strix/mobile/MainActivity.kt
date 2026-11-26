@@ -38,6 +38,7 @@ import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dev.strix.core.data.TvPreferences
 import dev.strix.core.data.AddonFallbackGroups
+import dev.strix.core.data.SmartSourceMatches
 import dev.strix.core.data.ChannelSources
 import dev.strix.core.data.ChannelNumbers
 import dev.strix.core.data.sync.ConfigBackup
@@ -241,6 +242,93 @@ class MainActivity : ComponentActivity() {
         prefs.library = (old.filterNot { it.id == c.id } + c)
         return true
     }
+    private fun startupControls(body: LinearLayout, includeFullscreen:Boolean=true, changed:()->Unit) {
+        fun title():String = prefs.groups.firstOrNull{it.key==prefs.startupGroup}?.name ?: if(prefs.startFavourites) "Favourites" else "All channels"
+        val summary=TextView(this).apply{setTextColor(muted);textSize=13f;setPadding(0,dp(4),0,dp(8))}
+        lateinit var choice:Button
+        fun refresh(){choice.text="TV startup group: ${title()}";summary.text=if(title()=="All channels") "Fullscreen resumes last watched or first channel. Otherwise opens the library." else "Fullscreen resumes last watched within this group or its first channel. Otherwise opens the group. Empty groups fall back to the library."}
+        choice=button(body,"TV startup group") {
+            val groups=prefs.groups
+            val options=listOf("Favourites","All channels")+groups.map{it.name}
+            val index=groups.indexOfFirst{it.key==prefs.startupGroup}.let{if(it>=0)it+2 else if(prefs.startFavourites)0 else 1}
+            AlertDialog.Builder(this).setTitle("TV startup group").setSingleChoiceItems(options.toTypedArray(),index){dialog,i->
+                prefs.startupGroup=groups.getOrNull(i-2)?.key
+                if(i<2)prefs.startFavourites=i==0
+                dialog.dismiss();refresh();changed();notifyUser("Startup group saved · sync to TV")
+            }.setNegativeButton("Cancel",null).show()
+        }
+        body.addView(summary);refresh()
+        if(includeFullscreen)toggle(body,"Start TV directly in fullscreen",prefs.startupFullscreen).setOnCheckedChangeListener{_,v->prefs.startupFullscreen=v}
+    }
+
+    private fun smartSources(key:String?) {
+        val group=prefs.groups.firstOrNull{it.key==key}
+        val title=group?.name ?: "Favourites"
+        val body=screen("smartSources","Find alternatives · $title",false);backAction={groups()}
+        val remote=toggle(body,"Search enabled addons as well as saved channels",true)
+        val deep=toggle(body,"Deep addon search (slower)",false)
+        val missing=toggle(body,"Only channels without saved alternatives",false)
+        val list=ListView(this).apply{choiceMode=ListView.CHOICE_MODE_MULTIPLE}
+        var matches=emptyList<SmartSourceMatches.Match>()
+        var undo:Pair<Map<String,List<String>>,List<Channel>>?=null
+        button(body,"Find matches"){
+            task("Finding alternatives…"){
+                matches=emptyList();list.adapter=null
+                val old=prefs.sourceGroups;val library=prefs.library
+                val members=groupChannels(group?.ids ?: prefs.favourites)
+                val anchors=members.filter{!missing.isChecked || it.id.value !in old}
+                if(anchors.isEmpty()){status.text="No channels to scan";matches=emptyList();list.adapter=null;return@task}
+                val local=(repository.observeChannels().first()+library).distinctBy{it.id}
+                val numbers=prefs.channelNumbers
+                val protected=(prefs.groups.flatMap{it.ids}+prefs.favourites+old.values.flatten()+members.map{it.id.value}+listOfNotNull(prefs.lastId)+local.filter{ChannelNumbers.key(it) in numbers}.map{it.id.value}).toSet()
+                val found=linkedMapOf<ChannelId,Channel>();local.forEach{found[it.id]=it}
+                val queries=anchors.groupBy(SmartSourceMatches::key).values.filter{it.size==1}.map{it.single()}.filter{SmartSourceMatches.name(it).isNotBlank()}
+                val urls=if(remote.isChecked)(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty().filter{ChannelSources.enabled(it,prefs.disabledAddons,addons)} else emptyList()
+                val useDeep=deep.isChecked
+                var done=0
+                // Only three concurrent addon requests, no playback or stream probing.
+                for(anchor in queries) {
+                    val query=SmartSourceMatches.name(anchor)
+                    if(urls.isEmpty())break
+                    coroutineScope { urls.withIndex().toList().chunked(3).forEach{ batch ->
+                        batch.map{(i,url)->async {
+                            val cacheKey="$url|live|$useDeep|${query.lowercase(java.util.Locale.ROOT)}"
+                            val cached=searchCache[cacheKey]?.takeIf{android.os.SystemClock.elapsedRealtime()-it.time<120_000}
+                            val rows=cached?.channels ?: try{addons.search(url,i,query,deepFallback=useDeep,mediaKind=null,cacheManifest=true)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+                            if(rows.isNotEmpty())searchCache[cacheKey]=CachedSearch(android.os.SystemClock.elapsedRealtime(),rows)
+                            rows
+                        }}.awaitAll().flatten().filter{SmartSourceMatches.possible(anchor,it) && "i:${it.id.value}" !in numbers}.forEach{found[it.id]=it}
+                    } }
+                    currentCoroutineContext().ensureActive();done++;status.text="Searched $done/${queries.size} channel names · Cancel to stop"
+                }
+                matches=withContext(Dispatchers.Default){SmartSourceMatches.find(anchors,found.values.toList(),protected)}
+                val labels=matches.map{m->"${m.anchor.label} ← ${m.entries.first().group ?: "IPTV"} · ${m.entries.size} entries${if(m.confident)"" else " · REVIEW: name/EPG or ambiguity"}\n${m.entries.joinToString(" / "){it.name}}"}
+                list.adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_list_item_multiple_choice,labels)
+                list.clearChoices();matches.forEachIndexed{i,m->list.setItemChecked(i,m.confident)}
+                status.text="${matches.count{it.confident}} exact-name groups · ${matches.count{!it.confident}} review · already assigned and ambiguous anchors skipped"
+            }
+        }
+        val row=actionRow(body)
+        smallAction(row,"Cancel scan"){cancelTask();status.text="Scan cancelled"}
+        smallAction(row,"Merge selected",true){
+            if(busy)return@smallAction
+            val picked=matches.filterIndexed{i,_->list.isItemChecked(i)}
+            if(picked.isEmpty()){notifyUser("Select matching sources first");return@smallAction}
+            val old=prefs.sourceGroups;val library=prefs.library
+            val plan=SmartSourceMatches.plan(old,library,picked)
+            if(plan.added==0){notifyUser("No new sources within existing limits");return@smallAction}
+            AlertDialog.Builder(this).setTitle("Merge ${plan.added} fallback entries?").setMessage("Primary channels, group membership and remote numbers stay unchanged. ${plan.skipped} entries skipped (already assigned or storage limits). Review all selected matches first.").setNegativeButton("Cancel",null).setPositiveButton("Merge"){_,_->
+                prefs.saveSourcesAndLibrary(plan.groups,plan.library);undo=old to library;matches=emptyList();list.adapter=null;status.text="Added ${plan.added} fallback entries · sync to TV when ready"
+            }.show()
+        }
+        button(body,"Undo last merge on this screen"){
+            val previous=undo
+            if(previous==null)notifyUser("No merge to undo") else {prefs.saveSourcesAndLibrary(previous.first,previous.second);undo=null;matches=emptyList();list.adapter=null;status.text="Merge undone"}
+        }
+        body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
+        status.text="Scan only when requested. Existing numbered/grouped channels are protected. No streams are opened."
+    }
+
     private fun groups() {
         val body = screen("groups", "Manage channel groups")
         fun saveName(group: ChannelGroup?) {
@@ -256,22 +344,23 @@ class MainActivity : ComponentActivity() {
         }
         button(body,"+ Create group") { saveName(null) }
         toggle(body,"Hide imported category tabs on TV (All channels remains)",prefs.hideImportedCategories).setOnCheckedChangeListener { _, checked -> prefs.hideImportedCategories=checked }
-        button(body,"Use built-in startup preference") { prefs.startupGroup = null; groups() }
+        startupControls(body) { groups() }
         val fav = actionRow(body)
-        fun favouriteOptions(){AlertDialog.Builder(this).setTitle("Favourites").setItems(arrayOf("Add channels","Set as TV startup group","Open to reorder or remove channels")){_,i ->
-            when(i){0->groupPicker(null){openGroup(null)};1->{prefs.startupGroup=null;prefs.startFavourites=true;notifyUser("TV startup: Favourites")};2->openGroup(null)}
+        fun favouriteOptions(){AlertDialog.Builder(this).setTitle("Favourites").setItems(arrayOf("Add channels","Set as TV startup group","Open to reorder or remove channels","Find & merge alternatives")){_,i ->
+            when(i){0->groupPicker(null){openGroup(null)};1->{prefs.startupGroup=null;prefs.startFavourites=true;groups();notifyUser("TV startup: Favourites")};2->openGroup(null);3->smartSources(null)}
         }.show()}
         smallAction(fav,"Favourites · ${prefs.favourites.size}"){openGroup(null)}.setOnLongClickListener{favouriteOptions();true}
         fav.addView(styleButton(Button(this)).apply{text="⋮";contentDescription="Favourites options";setOnClickListener{favouriteOptions()}},LinearLayout.LayoutParams(dp(48),-2))
         for (group in prefs.groups) {
             fun options() {
-                AlertDialog.Builder(this).setTitle(group.name).setItems(arrayOf("Add channels","Rename","Set as TV startup group","Open to reorder or remove channels","Move group up","Move group down","Delete group")) { _, choice ->
+                AlertDialog.Builder(this).setTitle(group.name).setItems(arrayOf("Add channels","Rename","Set as TV startup group","Open to reorder or remove channels","Move group up","Move group down","Delete group","Find & merge alternatives")) { _, choice ->
                     when(choice) {
                         0 -> groupPicker(group.key){openGroup(group.key)}
                         1 -> saveName(group)
                         2 -> { prefs.startupGroup = group.key; groups() }
                         3 -> openGroup(group.key)
                         4,5 -> { val all=prefs.groups.toMutableList(); val i=all.indexOf(group); val j=i+if(choice==4) -1 else 1; if(j in all.indices){java.util.Collections.swap(all,i,j); prefs.groups=all}; groups() }
+                        7 -> smartSources(group.key)
                         6 -> AlertDialog.Builder(this).setMessage("Delete ${group.name}? Channels remain in your library.").setNegativeButton("Cancel",null).setPositiveButton("Delete") { _,_ -> prefs.groups=prefs.groups.filterNot{it.key==group.key}; if(prefs.startupGroup==group.key)prefs.startupGroup=null; if(groupKey==group.key)groupKey=null; groups() }.show()
                     }
                 }.show()
@@ -494,6 +583,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun settings() {
         val body = screen("settings", "Sources and preferences")
+        body.addView(TextView(this).apply { text = "Strix Mobile · v${packageManager.getPackageInfo(packageName, 0).versionName}"; setTextColor(muted); textSize=13f })
         task("Loading settings…") {
             val old = credentials.current()
             val playlists = field(body,"M3U playlist URLs (one per line)", when(old){ is StreamSourceConfig.M3u -> old.url; is StreamSourceConfig.Combined -> old.playlistUrls.joinToString("\n"); else -> "" },multi=true)
@@ -503,7 +593,7 @@ class MainActivity : ComponentActivity() {
             val pass = field(body,"Xtream password",(old as? StreamSourceConfig.Xtream)?.password.orEmpty(),true)
             val epgUrl = field(body,"XMLTV EPG URL",prefs.epgUrl)
             val full = toggle(body,"TV direct fullscreen startup",prefs.startupFullscreen)
-            val fav = toggle(body,"TV start in favourites",prefs.startFavourites)
+            startupControls(body, includeFullscreen=false) { }
             val cycle = toggle(body,"TV cycle navigation",prefs.cycle)
             val auto = toggle(body,"Auto-play first compatible stream",prefs.autoStream)
             button(body,"Save configuration") { task("Saving and importing if needed…") {
@@ -520,7 +610,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val e = epgUrl.text.toString().trim(); if(e.isNotBlank()) ConfigSync.validateUrl(e)
                 if (newSource != old || repository.channelCount() == 0) config.saveSource(newSource)
-                prefs.epgUrl = e; prefs.startupFullscreen = full.isChecked; prefs.startFavourites = fav.isChecked; prefs.cycle = cycle.isChecked; prefs.autoStream = auto.isChecked
+                prefs.epgUrl = e; prefs.startupFullscreen = full.isChecked; prefs.cycle = cycle.isChecked; prefs.autoStream = auto.isChecked
                 status.text = "Saved. Use Sync TV to send settings."
             } }
             button(body,"Manage addons") { manageAddons() }
@@ -588,28 +678,31 @@ class MainActivity : ComponentActivity() {
         var displayed=emptyList<Channel>()
         var lastQuery=initialQuery
         var lastDeep=deepSearch
+        var hideDuplicates=true
+        var providerFilter:String?=null
+        var visibleRows=emptyList<Channel>()
         fun drawResults(){
             selectionBar.removeAllViews()
             val back={addonSearch(lastQuery,true,lastDeep)}
+            val filtered=displayed.filter{providerFilter==null || it.group==providerFilter}
+            val grouped = if(hideDuplicates) AddonFallbackGroups.matches(filtered) else filtered.map{listOf(it)}
+            val byId=grouped.associateBy{it.first().id}
+            val visible=grouped.map{entries->val first=entries.first();if(entries.size==1)first else first.copy(group=listOfNotNull(first.group,"${entries.size} matching entries").joinToString(" · "))}
+            visibleRows=visible
+            selected.retainAll(visible.map{it.id.value}.toSet())
             if(!singlePick){
                 if(selecting){
-                    smallAction(selectionBar,if(selected.size==displayed.size && displayed.isNotEmpty())"Clear" else "All"){if(selected.size==displayed.size)selected.clear()else selected.addAll(displayed.map{it.id.value});drawResults()}
-                    smallAction(selectionBar,if(onPick==null)"Edit (${selected.size})" else "Add (${selected.size})",true){if(selected.isNotEmpty()){val chosen=displayed.filter{it.id.value in selected};if(onPick!=null){cancelTask();onPick(chosen)}else bulkDestination(chosen)}}
+                    smallAction(selectionBar,if(selected.size==visible.size && visible.isNotEmpty())"Clear" else "All"){if(selected.size==visible.size)selected.clear()else selected.addAll(visible.map{it.id.value});drawResults()}
+                    smallAction(selectionBar,if(onPick==null)"Edit (${selected.size})" else "Add (${selected.size})",true){if(selected.isNotEmpty()){val chosen=visible.filter{it.id.value in selected}.mapNotNull{byId[it.id]?.firstOrNull()};if(onPick!=null){cancelTask();onPick(chosen)}else bulkDestination(chosen)}}
                     smallAction(selectionBar,if(onPick==null)"Done" else "Clear"){selecting=onPick!=null;selected.clear();drawResults()}
                 }else smallAction(selectionBar,"Select channels"){if(displayed.isNotEmpty()){cancelTask();selecting=true;drawResults()}}
             }
-            val options:((Channel)->Unit)?=if(!selecting && onPick==null){c->cancelTask();channelOptions(c,back,{drawResults()})}else null
+            val options:((Channel)->Unit)?=if(!selecting && onPick==null){c->cancelTask();channelOptions(byId[c.id]?.firstOrNull()?:c,back,{drawResults()})}else null
             val first=list.firstVisiblePosition; val top=list.getChildAt(0)?.top ?: 0
-            val grouped = if(singlePick) AddonFallbackGroups.matches(displayed) else emptyList()
-            val byId = grouped.associateBy { it.first().id }
-            val visible = if(singlePick) grouped.map { entries ->
-                val first = entries.first()
-                first.copy(group = listOfNotNull(first.group, "${entries.size} matching ${if(entries.size==1) "entry" else "entries"}").joinToString(" · "))
-            } else displayed
             showChannels(list,visible,selected=if(selecting)selected else null,onOptions=options){c->
                 if(singlePick && onPick!=null){cancelTask();onPick(byId[c.id].orEmpty())}
                 else if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);drawResults()}
-                else{cancelTask();play(c,false,back)}
+                else{cancelTask();val entries=byId[c.id].orEmpty();if(entries.size>1)AlertDialog.Builder(this).setTitle(c.label).setItems(entries.map{it.name}.toTypedArray()){_,i->play(entries[i],false,back)}.setNegativeButton("Cancel",null).show() else play(entries.firstOrNull()?:c,false,back)}
             }
             list.setSelectionFromTop(first,top)
             if(selecting)status.text="${selected.size} selected · tap rows to select"
@@ -617,7 +710,7 @@ class MainActivity : ComponentActivity() {
         fun search(deep: Boolean) {
             val query = q.text.toString().trim()
             if(query.isBlank()) { status.text="Enter a channel name"; return }
-            selecting=onPick!=null && !singlePick;selected.clear();displayed=emptyList();lastQuery=query;lastDeep=deep;drawResults()
+            selecting=onPick!=null && !singlePick;selected.clear();displayed=emptyList();lastQuery=query;lastDeep=deep;providerFilter=null;drawResults()
             task("Searching…") {
                 val source = credentials.current() as? StreamSourceConfig.Combined
                 val urls = source?.addonUrls.orEmpty().filter { ChannelSources.enabled(it,prefs.disabledAddons,addons) }
@@ -637,14 +730,26 @@ class MainActivity : ComponentActivity() {
                         if(result.isNotEmpty()) searchCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime(),result)
                         result.forEach { found[it.id]=it }; done++
                         displayed=found.values.toList();drawResults()
-                        status.text=(if(singlePick) "${list.count} source groups · ${found.size} entries" else "${found.size} results") + " · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep) " · Try deep search" else ""
+                        status.text=("${list.count} results · ${found.size} entries") + " · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep) " · Try deep search" else ""
                     } }
                 }
             }
         }
-        val actions=LinearLayout(this); body.addView(actions)
-        fun action(label:String,click:()->Unit){ smallAction(actions,label){hideKeyboard(q);click()} }
-        action("Search"){search(false)}; action("Deep search"){search(true)}; action("Cancel"){cancelTask();status.text="Search cancelled"}
+        val actions=actionRow(body)
+        smallAction(actions,"Search",true){hideKeyboard(q);search(false)}
+        smallAction(actions,"Deep search"){hideKeyboard(q);search(true)}
+        val options=actionRow(body)
+        smallAction(options,"Cancel"){cancelTask();status.text="Search cancelled"}
+        smallAction(options,"Filters"){
+            val providers=listOf("All addons")+displayed.mapNotNull{it.group}.distinct().sorted()
+            val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),0)}
+            val hide=toggle(content,"Group duplicate addon entries",hideDuplicates)
+            val spinner=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,providers);setSelection(providers.indexOfFirst{it==providerFilter}.coerceAtLeast(0))}
+            content.addView(spinner)
+            AlertDialog.Builder(this).setTitle("Discover filters").setView(content).setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
+                hideDuplicates=hide.isChecked;providerFilter=providers.getOrNull(spinner.selectedItemPosition)?.takeIf{spinner.selectedItemPosition>0};selected.clear();drawResults();status.text="${visibleRows.size} results · ${displayed.size} total entries"
+            }.show()
+        }
         q.setOnEditorActionListener { _,actionId,_ -> if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){search(false);true}else false }
         body.addView(selectionBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
