@@ -1,5 +1,8 @@
 package dev.strix.feature.channels
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +83,11 @@ fun ChannelsScreen(
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val starting by viewModel.starting.collectAsStateWithLifecycle()
+    var menu by remember { mutableStateOf(false) }
+    var restoreFocus by remember { mutableIntStateOf(0) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val previewChannel by viewModel.previewChannel.collectAsStateWithLifecycle()
@@ -89,9 +98,10 @@ fun ChannelsScreen(
     val landing by viewModel.pendingLanding.collectAsStateWithLifecycle()
     val keypadInput by viewModel.keypad.input.collectAsStateWithLifecycle()
     val keypadTuning by viewModel.keypadPreview.collectAsStateWithLifecycle()
-    val channels = viewModel.pagedChannels.collectAsLazyPagingItems()
+    val channels = if (!starting && mode == ScreenMode.Browsing && !menu) viewModel.pagedChannels.collectAsLazyPagingItems() else null
 
     val searchFocus = remember { FocusRequester() }
+    val menuFocus = remember { FocusRequester() }
     val firstRowFocus = remember { FocusRequester() }
     val landingFocus = remember { FocusRequester() }
     val fullscreenFocus = remember { FocusRequester() }
@@ -104,9 +114,27 @@ fun ChannelsScreen(
     var rootHeight by remember { mutableIntStateOf(0) }
     var initialFocusDone by remember { mutableStateOf(false) }
 
+    fun exitSearch(clear: Boolean = false) {
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        searchFocused = false
+        if (clear) viewModel.clearSearch()
+        restoreFocus++
+    }
+    BackHandler(enabled = searchFocused && !menu && mode == ScreenMode.Browsing) { exitSearch(true) }
+    LaunchedEffect(restoreFocus, channels?.itemCount, mode, menu) {
+        if (restoreFocus > 0 && !menu && mode == ScreenMode.Browsing) {
+            if (channels != null && channels.itemCount > 0) {
+                runCatching { listState.scrollToItem(0) }
+                delay(50)
+                if (runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            }
+            runCatching { menuFocus.requestFocus() }
+        }
+    }
     // Pause the player when leaving the app; resume on return (keeps preview audio).
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner) {
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
@@ -116,11 +144,12 @@ fun ChannelsScreen(
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Land focus on the first row once the catalogue first loads.
-    LaunchedEffect(channels.itemCount) {
-        if (!initialFocusDone && landing == null && channels.itemCount > 0) {
+    LaunchedEffect(channels?.itemCount, starting, mode, menu) {
+        if (!starting && !menu && mode == ScreenMode.Browsing && !initialFocusDone && landing == null && channels != null && channels.itemCount > 0) {
             initialFocusDone = true
             runCatching { firstRowFocus.requestFocus() }
         }
@@ -128,9 +157,9 @@ fun ChannelsScreen(
 
     // After returning from fullscreen (or a zap), scroll the target into view and focus
     // it — event-driven, replacing the old fixed retry loop.
-    LaunchedEffect(landing, mode) {
+    LaunchedEffect(landing, mode, channels) {
         val target = landing ?: return@LaunchedEffect
-        if (mode != ScreenMode.Browsing) return@LaunchedEffect
+        if (mode != ScreenMode.Browsing || channels == null) return@LaunchedEffect
         val viewportPx = listState.layoutInfo.viewportSize.height
         val rowPx = with(density) { (ChannelListDefaults.ROW_HEIGHT + ChannelListDefaults.ROW_SPACING).dp.roundToPx() }
         val centerOffset = if (viewportPx > rowPx) -((viewportPx - rowPx) / 2) else 0
@@ -143,10 +172,11 @@ fun ChannelsScreen(
             // so focus silently failed even though the list had scrolled there.
             val loaded = target.index < channels.itemCount && channels.peek(target.index) != null
             val laidOut = listState.layoutInfo.visibleItemsInfo.any { it.index == target.index }
-            if (loaded && laidOut && runCatching { landingFocus.requestFocus() }.isSuccess) break
+            if (loaded && laidOut && runCatching { landingFocus.requestFocus() }.getOrDefault(false)) break
             delay(LANDING_RETRY_MS)
             tries++
         }
+        if (tries >= LANDING_FOCUS_TRIES) runCatching { menuFocus.requestFocus() }
         viewModel.consumeLanding()
     }
 
@@ -161,7 +191,10 @@ fun ChannelsScreen(
                 // Remote keypad: digits anywhere (except while typing a search) buffer a
                 // channel number; OK commits it, Back/Del edits it.
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown || searchFocused) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown || menu) return@onPreviewKeyEvent false
+                    if (searchFocused && (event.key == Key.Back || event.key == Key.Escape)) { exitSearch(true); return@onPreviewKeyEvent true }
+                    if (searchFocused && event.key == Key.DirectionDown) { exitSearch(); return@onPreviewKeyEvent true }
+                    if (searchFocused) return@onPreviewKeyEvent false
                     val digit = event.key.digitChar()
                     when {
                         digit != null -> {
@@ -181,7 +214,7 @@ fun ChannelsScreen(
                     }
                 },
     ) {
-        Column(
+        if (channels != null) Column(
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -199,6 +232,9 @@ fun ChannelsScreen(
                 onOpenGuide = onOpenGuide,
                 onRefresh = viewModel::refreshCurrent,
                 isRefreshing = state.isRefreshing,
+                menuFocus = menuFocus,
+                onMenu = { exitSearch(); menu = true },
+                onSearchDone = { exitSearch() },
             )
             if (categories.isNotEmpty()) {
                 CategoryRail(
@@ -283,7 +319,7 @@ fun ChannelsScreen(
             }
         }
 
-        FullscreenPlayerScene(
+        if (!menu && !starting) FullscreenPlayerScene(
             player = viewModel.player,
             expanded = mode == ScreenMode.Fullscreen,
             hasPreview = previewChannel != null,
@@ -295,11 +331,14 @@ fun ChannelsScreen(
             rootWidth = rootWidth,
             rootHeight = rootHeight,
             focus = fullscreenFocus,
-            onBack = { viewModel.exitFullscreen() },
+            onBack = { viewModel.exitFullscreen(); if (landing == null) restoreFocus++ },
             onToggle = { viewModel.togglePlayPause() },
+            onChannelStep = viewModel::cycleChannel,
         )
 
-        KeypadOverlay(input = keypadInput, tuning = keypadTuning)
+        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menu = false })
+        if (starting) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+        if (!menu) KeypadOverlay(input = keypadInput, tuning = keypadTuning)
     }
 }
 

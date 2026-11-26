@@ -81,6 +81,7 @@ fun FullscreenPlayerScene(
     focus: FocusRequester,
     onBack: () -> Unit,
     onToggle: () -> Unit,
+    onChannelStep: (Boolean) -> Unit = {},
 ) {
     val progress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
@@ -171,7 +172,13 @@ fun FullscreenPlayerScene(
                                 interaction++
                                 true
                             }
-                            Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionDown -> {
+                                onChannelStep(event.key == Key.DirectionDown)
+                                overlayVisible = true
+                                interaction++
+                                true
+                            }
+                            Key.DirectionLeft, Key.DirectionRight -> {
                                 overlayVisible = true
                                 interaction++
                                 true

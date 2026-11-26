@@ -41,6 +41,9 @@ fun ChannelsHeader(
     onOpenGuide: () -> Unit,
     onRefresh: () -> Unit,
     isRefreshing: Boolean,
+    menuFocus: FocusRequester,
+    onMenu: () -> Unit,
+    onSearchDone: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -64,15 +67,15 @@ fun ChannelsHeader(
         SearchField(
             query = query,
             onQueryChange = onQueryChange,
+            onDone = onSearchDone,
             modifier =
                 Modifier
                     .weight(1f)
                     .focusRequester(searchFocus)
                     .onFocusChanged { onSearchFocusChanged(it.isFocused) },
         )
-        GlassButton(label = stringResource(if (isRefreshing) R.string.channels_loading else R.string.channels_refresh), onClick = onRefresh)
-        GlassButton(label = stringResource(R.string.channels_tv_guide), onClick = onOpenGuide)
-        GlassButton(label = stringResource(R.string.channels_change_source), onClick = onChangeSource)
+        GlassButton(label = "Done", onClick = onSearchDone)
+        GlassButton(label = "Menu", onClick = onMenu, modifier = Modifier.focusRequester(menuFocus))
     }
 }
 
@@ -81,11 +84,14 @@ private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDone: () -> Unit,
 ) {
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onDone() }),
         textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = 16.sp),
         cursorBrush = SolidColor(StrixPalette.OnBackground),
         modifier =
