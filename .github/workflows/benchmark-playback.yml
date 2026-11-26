@@ -1,0 +1,433 @@
+name: Benchmark IPTV playback (controlled)
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_ref:
+        description: 'Candidate branch, tag or SHA (blank uses workflow branch)'
+        default: ''
+        required: false
+      nuvio_tag:
+        description: 'NuvioPlusIPTV official release tag'
+        default: '1.2.0-beta.4.2'
+        required: true
+      switches:
+        description: 'Sequential channel switches per app (2–100)'
+        default: '20'
+        required: true
+      playback_minutes:
+        description: 'Continuous playback minutes per app (1–30)'
+        default: '5'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: strix-playback-benchmark
+  cancel-in-progress: false
+jobs:
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_ref || github.ref_name }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build committed Strix TV release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/apks" "$GITHUB_WORKSPACE/report"
+          cd "$GITHUB_WORKSPACE/candidate"
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/report/strix-revision.txt"
+          rm -rf "$HOME/.strix-build/strix"
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleRelease --stacktrace
+          mapfile -t files < <(find "$HOME/.strix-build/strix/app/outputs/apk/release" -maxdepth 1 -name '*.apk' -type f)
+          test "${#files[@]}" -eq 1
+          cp "${files[0]}" "$GITHUB_WORKSPACE/apks/strix.apk"
+      - name: Download official NuvioPlusIPTV universal release
+        env:
+          NUVIO_TAG: ${{ inputs.nuvio_tag }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYDOWNLOAD'
+          import os, json, urllib.request, re, hashlib, shutil
+          from pathlib import Path
+          tag = os.environ['NUVIO_TAG']
+          if not re.fullmatch(r'[A-Za-z0-9._-]+', tag):
+              raise ValueError('Invalid release tag')
+          repo = 'homelessbrian/NuvioPlusIPTV'
+          req = urllib.request.Request(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', headers={'Authorization': 'Bearer '+os.environ['GH_TOKEN'], 'Accept':'application/vnd.github+json','User-Agent':'Strix-Benchmark'})
+          with urllib.request.urlopen(req, timeout=30) as response:
+              release=json.load(response)
+          matches=[a for a in release['assets'] if a['name'].lower().endswith('.apk') and 'universal' in a['name'].lower()]
+          if len(matches)!=1:
+              raise RuntimeError('Expected one universal APK: '+str([a['name'] for a in release['assets']]))
+          asset=matches[0]; url=asset['browser_download_url']
+          if not url.startswith(f'https://github.com/{repo}/releases/download/'):
+              raise ValueError('Unexpected release URL')
+          path=Path('apks/nuvio.apk')
+          with urllib.request.urlopen(url, timeout=120) as response, path.open('wb') as f:
+              shutil.copyfileobj(response,f)
+          with path.open('rb') as f:
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+          expected=asset.get('digest')
+          if tag=='1.2.0-beta.4.2':
+              expected='sha256:f15abff0f96a4cd4ae7d4fc2ba205187b36fbf3f6a4f587b1ccce908575edc7c'
+          if expected and expected!='sha256:'+digest:
+              raise RuntimeError('APK SHA-256 mismatch')
+          arm=[a for a in release['assets'] if a['name'].lower().endswith('.apk') and ('armeabi-v7a' in a['name'].lower() or 'armv7' in a['name'].lower())]
+          Path('report/nuvio-armv7-size.json').write_text(json.dumps([{'asset':a['name'],'bytes':a['size']} for a in arm],indent=2))
+          Path('report/nuvio-revision.txt').write_text(tag+'\n')
+          Path('report/nuvio-release.json').write_text(json.dumps({'tag':tag,'asset':asset['name'],'url':url,'sha256':digest,'expected_digest':expected,'bytes':path.stat().st_size},indent=2))
+          PYDOWNLOAD
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install fixture dependencies
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg python3-pil
+          /usr/bin/python3 -c 'from PIL import Image'
+      - name: Write controlled playback harness
+        shell: bash
+        run: |
+          cat > "$GITHUB_WORKSPACE/playback.py" <<'PYPLAY'
+          import collections, csv, datetime as dt, io, json, os, pathlib, re, statistics, subprocess, threading, time, traceback, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from PIL import Image
+          ROOT=pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve()
+          REPORT=ROOT/'report'; REPORT.mkdir(exist_ok=True)
+          MEDIA=ROOT/'fixture-media'; MEDIA.mkdir(exist_ok=True)
+          BASE='http://10.0.2.2:8765'; COUNT=1800
+          SWITCHES=int(os.environ.get('SWITCHES','20')); MINUTES=int(os.environ.get('PLAYBACK_MINUTES','5'))
+          if not 2<=SWITCHES<=100 or not 1<=MINUTES<=30: raise ValueError('switches 2–100, playback minutes 1–30')
+          lock=threading.Lock(); events=[]; stage='setup'; broken=False; begin=time.monotonic()
+          rows=[]; statuses={}; package=''; component=''; variant=''
+
+          def save(name, value):
+              (REPORT/name).write_text(value if isinstance(value,str) else json.dumps(value,indent=2))
+          def run(args, *, timeout=45, check=True, data=None):
+              p=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
+              if check and p.returncode: raise RuntimeError(f'{args[:4]}: '+p.stderr.decode(errors='replace')[-1000:])
+              return p.stdout
+
+          def prepare_media():
+              for color,size in [('red','1280x720'),('blue','1920x1080')]:
+                  dest=MEDIA/color; dest.mkdir(exist_ok=True)
+                  if len(list(dest.glob('*.ts')))==15: continue
+                  run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i',f'color=c={color}:s={size}:r=25',
+                       '-f','lavfi','-i','testsrc2=s=320x180:r=25','-f','lavfi','-i','sine=frequency=440:sample_rate=48000',
+                       '-filter_complex','[0:v][1:v]overlay=20:20[v]','-map','[v]','-map','2:a','-t','30',
+                       '-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-g','50','-keyint_min','50','-sc_threshold','0',
+                       '-b:v','1800k' if color=='red' else '3500k','-c:a','aac','-b:a','96k','-f','hls','-hls_time','2','-hls_list_size','0',
+                       '-hls_segment_filename',str(dest/'%03d.ts'),str(dest/'index.m3u8')],timeout=240)
+                  assert len(list(dest.glob('*.ts')))==15
+
+          def fixture():
+              m=[f'#EXTM3U x-tvg-url="{BASE}/epg.xml" url-tvg="{BASE}/epg.xml"']
+              for n in range(1,COUNT+1):
+                  m.extend([f'#EXTINF:-1 tvg-id="bench{n:04}" tvg-name="Bench {n:04}" tvg-chno="{n}" group-title="Benchmark Group {(n-1)//360+1}",Bench {n:04}', f'{BASE}/live/{n}/index.m3u8'])
+              root=ET.Element('tv'); now=dt.datetime.now(dt.timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0)
+              for n in range(1,COUNT+1):
+                  cid=f'bench{n:04}'; el=ET.SubElement(root,'channel',id=cid); ET.SubElement(el,'display-name').text=f'Bench {n:04}'
+                  # 7 calendar days incl today, 4 six-hour slots/day, 50,400 rows (below V7 cap).
+                  for s in range(28):
+                      start=now+dt.timedelta(hours=6*s); end=start+dt.timedelta(hours=6)
+                      el=ET.SubElement(root,'programme',channel=cid,start=start.strftime('%Y%m%d%H%M%S +0000'),stop=end.strftime('%Y%m%d%H%M%S +0000'))
+                      ET.SubElement(el,'title').text=f'Benchmark programme {s+1}'
+              return ('\n'.join(m)+'\n').encode(),ET.tostring(root,encoding='utf-8',xml_declaration=True)
+          PLAYLIST,EPG=fixture()
+
+          def color_for(n): return 'red' if n%2 else 'blue'
+          class Server(BaseHTTPRequestHandler):
+              protocol_version='HTTP/1.1'
+              def log_message(self,*args): pass
+              def do_GET(self):
+                  global events
+                  path=urllib.parse.urlsplit(self.path).path; status=200; mime='application/json'; body=b''
+                  if path=='/playlist.m3u': body=PLAYLIST; mime='audio/x-mpegurl'
+                  elif path=='/epg.xml': body=EPG; mime='application/xml'
+                  elif path=='/addon/manifest.json': body=json.dumps({'id':'org.benchmark.synthetic','version':'1.0.0','name':'Benchmark synthetic live','description':'Local test only','resources':['catalog','meta','stream'],'types':['tv'],'catalogs':[{'type':'tv','id':'bench','name':'Bench live','extra':[{'name':'search'}]}],'idPrefixes':['bench:']}).encode()
+                  elif path=='/addon/catalog/tv/bench.json' or path.startswith('/addon/catalog/tv/bench/'):
+                      body=json.dumps({'metas':[{'id':'bench:1','type':'tv','name':'Bench 0001 addon backup'}]}).encode()
+                  elif path=='/addon/meta/tv/bench:1.json': body=json.dumps({'meta':{'id':'bench:1','type':'tv','name':'Bench 0001 addon backup'}}).encode()
+                  elif path=='/addon/stream/tv/bench:1.json': body=json.dumps({'streams':[{'name':'Synthetic backup','url':BASE+'/backup/1/index.m3u8'}]}).encode()
+                  else:
+                      m=re.fullmatch(r'/(live|backup)/(\d+)/(index\.m3u8|\d+\.ts)',path)
+                      if not m: status=404
+                      else:
+                          kind,n,part=m.groups(); n=int(n)
+                          if not 1<=n<=COUNT: status=404
+                          elif broken and kind=='live' and n==1: status=503
+                          elif part=='index.m3u8':
+                              mime='application/vnd.apple.mpegurl'; seq=max(3,int((time.monotonic()-begin)/2)); first=seq-3
+                              lines=['#EXTM3U','#EXT-X-VERSION:3','#EXT-X-TARGETDURATION:2',f'#EXT-X-MEDIA-SEQUENCE:{first}',f'#EXT-X-DISCONTINUITY-SEQUENCE:{first//15}']
+                              for i in range(first,seq+1):
+                                  if i>first and i%15==0: lines.append('#EXT-X-DISCONTINUITY')
+                                  lines.extend(['#EXTINF:2.000,',f'{i}.ts'])
+                              body=('\n'.join(lines)+'\n').encode()
+                          else:
+                              mime='video/mp2t'; body=(MEDIA/color_for(n)/f'{int(part[:-3])%15:03}.ts').read_bytes()
+                  self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(body))); self.send_header('Cache-Control','no-store'); self.send_header('Connection','close'); self.end_headers()
+                  try: self.wfile.write(body)
+                  except (BrokenPipeError,ConnectionResetError): pass
+                  with lock: events.append({'t':time.monotonic(),'variant':variant,'stage':stage,'path':path,'status':status,'bytes':len(body)})
+
+          def adb(*args,timeout=45,check=True): return run(['adb',*args],timeout=timeout,check=check).decode(errors='replace')
+          def key(*keys): adb('shell','input','keyevent',*[str(k) for k in keys]); time.sleep(.25)
+          def screenshot(): return Image.open(io.BytesIO(run(['adb','exec-out','screencap','-p'],timeout=15))).convert('RGB')
+          def snap(name):
+              try: screenshot().save(REPORT/(name+'.png'))
+              except Exception: pass
+
+          def dump():
+              adb('shell','uiautomator','dump','/sdcard/bench-ui.xml',timeout=20)
+              return ET.fromstring(adb('shell','cat','/sdcard/bench-ui.xml'))
+          def labels(tree): return [n for n in tree.iter('node') if n.get('text') or n.get('content-desc')]
+          def label(n): return (n.get('text') or n.get('content-desc') or '').strip()
+          def tap(n):
+              b=list(map(int,re.findall(r'\d+',n.get('bounds','')))); assert len(b)==4
+              adb('shell','input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2)); time.sleep(.6)
+          def find(pattern, seconds=12, scroll=False):
+              deadline=time.monotonic()+seconds
+              while time.monotonic()<deadline:
+                  tree=dump(); match=next((n for n in labels(tree) if re.search(pattern,label(n),re.I)),None)
+                  if match is not None: return match
+                  if scroll: key('KEYCODE_DPAD_DOWN')
+                  else: time.sleep(.5)
+              raise RuntimeError('UI label not found: '+pattern)
+          def click(pattern,seconds=12,scroll=False): tap(find(pattern,seconds,scroll))
+          def optional(pattern):
+              try: click(pattern,3); return True
+              except Exception: return False
+
+          def edit_nodes(): return [n for n in dump().iter('node') if n.get('class','').endswith('EditText')]
+          def fill(n,value):
+              tap(n); adb('shell','input','text',value); time.sleep(.3); key('KEYCODE_BACK')
+          def launch():
+              out=adb('shell','am','start','-W','-n',component); m=re.search(r'^TotalTime:\s*(\d+)',out,re.M)
+              if not m or 'Status: ok' not in out: raise RuntimeError(out)
+              return int(m.group(1))
+          def process_memory():
+              out=adb('shell','dumpsys','meminfo',package); m=re.search(r'TOTAL PSS:\s*(\d+)',out) or re.search(r'^\s*TOTAL\s+(\d+)',out,re.M)
+              return int(m.group(1))/1024 if m else None
+
+          def request_seen(prefix,since=0,status=200,segment=False):
+              with lock: return any(e['variant']==variant and e['t']>=since and e['path'].startswith(prefix) and e['status']==status and (not segment or e['path'].endswith('.ts')) for e in events)
+          def wait_request(prefix,since=0,seconds=90):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  if request_seen(prefix,since): return
+                  time.sleep(.5)
+              raise RuntimeError('No successful server request: '+prefix)
+
+          def visible_color(img,color):
+              # Large central region, not small logo or thumbnail. Synthetic moving patch is in corner.
+              img=img.resize((96,54)); pixels=list(img.crop((24,13,72,41)).getdata())
+              if color=='red': good=lambda p:p[0]>125 and p[0]>p[1]+65 and p[0]>p[2]+65
+              else: good=lambda p:p[2]>110 and p[2]>p[0]+55 and p[2]>p[1]+55
+              return sum(good(p) for p in pixels)/len(pixels)>.70
+
+          def verify_video(n,since,seconds=35,kind='live',require_new=True):
+              # Require fresh correct channel segment requests AND the expected full-screen test colour.
+              end=time.monotonic()+seconds; prefix=f'/{kind}/{n}/'; first=None; previous=None
+              while time.monotonic()<end:
+                  if request_seen(prefix,since if require_new else 0,segment=True):
+                      img=screenshot(); now=time.monotonic()
+                      if visible_color(img,color_for(n)):
+                          # Require a second different image with the same colour, rejecting frozen/stale frames.
+                          small=img.resize((160,90)); sample=small.crop((0,0,55,32)).tobytes()
+                          if first is None: first=now; previous=sample
+                          elif now-first>=.4 and sample!=previous:
+                              return round((first-since)*1000)
+                      else: first=None; previous=None
+                  time.sleep(.45)
+              raise RuntimeError(f'No verified moving video for {kind}/{n}')
+
+          def setup_strix():
+              tree=dump(); url=None
+              for _ in range(15):
+                  for node in labels(tree):
+                      m=re.search(r'http://([0-9.]+):(\d+)/\?t=([A-Za-z0-9_=-]+)',label(node))
+                      if m: url=m; break
+                  if url: break
+                  time.sleep(1); tree=dump()
+              if not url: raise RuntimeError('Strix pairing URL not exposed in UI')
+              host,port,token=url.groups(); body=urllib.parse.urlencode({'t':token,'type':'combined','playlists':BASE+'/playlist.m3u','addons':BASE+'/addon/manifest.json','buffer':'10','lowRam':'true'}).encode()
+              # Connect from guest itself: Strix binds to guest LAN IP, not host localhost.
+              request=(f'POST /?t={token} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n').encode()+body
+              start=time.monotonic(); out=run(['adb','shell','-T','toybox','nc','-w','8',host,port],data=request,timeout=20).decode(errors='replace')
+              if '200 OK' not in out: raise RuntimeError('Strix pairing HTTP failed')
+              wait_request('/playlist.m3u',start)
+              time.sleep(4)
+              # Startup may enter fullscreen immediately; return to the channel list if necessary.
+              try: find(r'^Bench 0001$',12)
+              except Exception:
+                  key('KEYCODE_BACK','KEYCODE_BACK'); find(r'^Bench 0001$',90)
+              rows.append({'app':variant,'test':'playlist import UI ready','ms':round((time.monotonic()-start)*1000),'status':'verified UI+HTTP'})
+              # EPG must be explicitly configured in V7, not inferred from M3U header.
+              try:
+                  click(r'^Menu$|^Open menu$'); click(r'^Settings$'); find(r'Custom XMLTV',20,True)
+                  fields=edit_nodes()
+                  if not fields: raise RuntimeError('EPG edit field unavailable')
+                  fill(fields[-1],BASE+'/epg.xml'); t=time.monotonic(); click(r'^Save and refresh EPG$',20,True); wait_request('/epg.xml',t,90); statuses[variant]['EPG']='HTTP fetched; ingestion not independently verified'
+                  key('KEYCODE_BACK','KEYCODE_BACK')
+              except Exception as e:
+                  statuses[variant]['EPG']='unverified: '+str(e); snap(variant+'-epg-setup'); key('KEYCODE_BACK','KEYCODE_BACK')
+
+          def setup_nuvio():
+              # Documented Settings > Live TV > Add M3U Playlist. Accessibility labels vary by release.
+              for _ in range(4):
+                  if not optional(r'^Skip$|^Continue without (signing in|account|an account)$|^Use without account$|^Not now$|^Get started$|^Continue as guest$'): break
+              try: click(r'^Settings$',10)
+              except Exception:
+                  key('KEYCODE_DPAD_LEFT','KEYCODE_DPAD_LEFT'); click(r'^Settings$',15,True)
+              click(r'^Live TV$',20,True); click(r'^Add M3U Playlist$|^Add M3U playlist$',30,True)
+              fields=edit_nodes()
+              if not fields: raise RuntimeError('Nuvio M3U form not accessible')
+              # Use descriptive labels when provided. Fallback to documented name / URL / guide ordering.
+              def desc(n): return (label(n)+' '+n.get('resource-id','')).lower()
+              def field(p): return next((n for n in edit_nodes() if re.search(p,desc(n))),None)
+              name=field(r'name|title|label')
+              if name is not None: fill(name,'Benchmark')
+              elif len(fields)>=2: fill(fields[0],'Benchmark')
+              url=field(r'm3u|playlist.*url|playlist.*link|^url\b|^link\b')
+              fields=edit_nodes(); url=url if url is not None else fields[1 if len(fields)>=2 else 0]
+              fill(url,BASE+'/playlist.m3u')
+              guide=field(r'epg|guide|xmltv'); fields=edit_nodes()
+              if guide is None and len(fields)>=3: guide=fields[2]
+              if guide is not None: fill(guide,BASE+'/epg.xml')
+              start=time.monotonic(); click(r'^(Add|Save|Add playlist|Save playlist|Connect|Import)$',20,True); wait_request('/playlist.m3u',start,120)
+              # Leave settings, enter Live TV, confirm imported channel before timing import-ready.
+              for _ in range(5):
+                  try: click(r'^Live TV$',4); break
+                  except Exception: key('KEYCODE_BACK')
+              find(r'^Bench 0001$',120,True)
+              rows.append({'app':variant,'test':'playlist import UI ready','ms':round((time.monotonic()-start)*1000),'status':'verified UI+HTTP'})
+              statuses[variant]['EPG']='HTTP fetched; ingestion not independently verified' if request_seen('/epg.xml',start) else 'not verified'
+
+          def tune(n):
+              t=time.monotonic()
+              if variant=='strix':
+                  if n==1: key('KEYCODE_1','KEYCODE_DPAD_CENTER')
+                  else: key('KEYCODE_DPAD_DOWN')
+              else:
+                  # Both apps document up/down channel steps in full screen.
+                  if n==1:
+                      click(r'^Bench 0001$',30); key('KEYCODE_DPAD_CENTER'); time.sleep(2)
+                      if not visible_color(screenshot(),'red'): key('KEYCODE_DPAD_CENTER')
+                  else: key('KEYCODE_DPAD_DOWN')
+              return t
+
+          def sample(n,phase):
+              stamp=time.monotonic(); pss=process_memory(); cpu=adb('shell','top','-b','-n','2','-d','1','-p',adb('shell','pidof',package).strip().split()[0],check=False)
+              save(f'{variant}-{phase}-{n}-cpu.txt',cpu)
+              rows.append({'app':variant,'test':phase,'sample':n,'pss_mib':pss,'status':'sampled','elapsed_s':round(stamp-begin,2)})
+
+          def benchmark(v):
+              global variant,stage,package,component
+              variant=v; statuses[v]={'setup':'pending','playback':'not tested','EPG':'not tested','addon fallback':'not measured: equivalent merged-source setup not verified'}
+              apk=ROOT/'apks'/f'{v}.apk'; sdk=pathlib.Path(os.environ.get('ANDROID_SDK_ROOT') or os.environ['ANDROID_HOME']); aapt=sorted(sdk.glob('build-tools/*/aapt'))[-1]
+              info=run([str(aapt),'dump','badging',str(apk)]).decode(); save(v+'-apk-info.txt',info); package=re.search(r"^package: name='([^']+)'",info,re.M)[1]
+              adb('uninstall',package,check=False); assert 'Success' in adb('install',str(apk),timeout=120)
+              try:
+                  for cat in ['android.intent.category.LEANBACK_LAUNCHER','android.intent.category.LAUNCHER']:
+                      resolved=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c',cat,package,check=False)
+                      matches=[x.strip() for x in resolved.splitlines() if x.strip().startswith(package+'/')]
+                      if matches: component=matches[-1]; break
+                  else: raise RuntimeError('Launcher unavailable')
+                  stage='configure'; launch(); time.sleep(3); (setup_strix if v=='strix' else setup_nuvio)(); statuses[v]['setup']='playlist UI and HTTP verified'
+                  # Pause between setup and measurement. No claim EPG completed without independent proof.
+                  time.sleep(10); stage='first-play'; t=tune(1); ms=verify_video(1,t,45); rows.append({'app':v,'test':'first verified video','channel':1,'ms':ms,'status':'verified'}); statuses[v]['playback']='verified'
+                  snap(v+'-first-video'); stage='configured-startup'
+                  for trial in range(3):
+                      adb('shell','am','force-stop',package); time.sleep(1); t=time.monotonic(); ms=launch(); rows.append({'app':v,'test':'configured activity start','sample':trial,'ms':ms,'status':'am start TotalTime (not first video)'})
+                      time.sleep(3)
+                  # Re-enter first channel after restart; Nuvio may return to home rather than guide.
+                  if not visible_color(screenshot(),'red'):
+                      if v=='nuvio':
+                          try: click(r'^Live TV$',8)
+                          except Exception: pass
+                      t=tune(1); verify_video(1,t,45,require_new=False)
+                  stage='switch'; current=1
+                  for i in range(1,SWITCHES+1):
+                      target=current+1; t=tune(target)
+                      try:
+                          ms=verify_video(target,t); rows.append({'app':v,'test':'channel switch','sample':i,'channel':target,'ms':ms,'status':'verified'}); current=target
+                      except Exception as e:
+                          rows.append({'app':v,'test':'channel switch','sample':i,'channel':target,'status':'failed/unverified: '+str(e)}); snap(v+'-switch-failure'); break
+                  stage='sustained'; start=time.monotonic(); sample(0,'playback RAM'); deadline=start+MINUTES*60; i=0
+                  while time.monotonic()<deadline:
+                      time.sleep(min(30,max(0,deadline-time.monotonic()))); i+=1
+                      if not visible_color(screenshot(),color_for(current)) or not request_seen(f'/live/{current}/',max(start,time.monotonic()-30),segment=True):
+                          statuses[v]['sustained']='interrupted/unverified'; break
+                      sample(i,'playback RAM')
+                  else: statuses[v]['sustained']='completed with periodic video and segment checks'
+                  save(v+'-gfxinfo.txt',adb('shell','dumpsys','gfxinfo',package)); save(v+'-media-metrics.txt',adb('shell','dumpsys','media.metrics',check=False)); snap(v+'-final-video')
+              except Exception as e:
+                  statuses[v]['error']=str(e); save(v+'-error.txt',traceback.format_exc()); snap(v+'-failure')
+                  try: save(v+'-failure-ui.xml',ET.tostring(dump(),encoding='unicode'))
+                  except Exception: pass
+              finally:
+                  save(v+'-logcat.txt',adb('logcat','-d','-t','1200',check=False)); adb('shell','am','force-stop',package,check=False); adb('uninstall',package,check=False)
+                  save('status.json',statuses); save('samples.json',rows)
+
+          def main():
+              prepare_media(); srv=ThreadingHTTPServer(('127.0.0.1',8765),Server); threading.Thread(target=srv.serve_forever,daemon=True).start()
+              # host loopback is exposed by Android emulator's 10.0.2.2 alias.
+              save('device.txt',adb('shell','getprop')+'\n'+adb('shell','cat','/proc/meminfo'))
+              for v in ('strix','nuvio'):
+                  try: benchmark(v)
+                  except Exception as e: statuses.setdefault(v,{})['error']=str(e); save(v+'-outer-error.txt',traceback.format_exc())
+              srv.shutdown(); save('server-requests.json',events); save('status.json',statuses); save('samples.json',rows)
+              with (REPORT/'samples.csv').open('w',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=['app','test','sample','channel','ms','pss_mib','elapsed_s','status']); w.writeheader(); w.writerows(rows)
+              lines=['# Controlled IPTV playback benchmark','', 'Android 11 x86 TV emulator, 2 cores / 2 GiB RAM. 1,800 channels, five imported categories, seven-day XMLTV fixture. H.264/AAC synthetic rolling HLS, alternating 720p/1080p. No personal URLs.','', '| Metric | Strix | NuvioPlusIPTV |','|---|---:|---:|']
+              for test in ['playlist import UI ready','first verified video','configured activity start','channel switch','playback RAM']:
+                  vals=[]
+                  for v in ('strix','nuvio'):
+                      data=[r.get('pss_mib' if test=='playback RAM' else 'ms') for r in rows if r['app']==v and r['test']==test]; data=[x for x in data if x is not None]
+                      vals.append(f'{statistics.median(data):.1f} (n={len(data)}; max {max(data):.1f})' if data else 'N/A')
+                  lines.append(f'| {test} ({"MiB" if test=="playback RAM" else "ms"}) | {vals[0]} | {vals[1]} |')
+              lines+=['','## Status','']+[f'- {v}: '+json.dumps(s) for v,s in statuses.items()]+['','Video latency is an observed upper-bound estimate using screenshot polling, not a decoder callback. UI/setup differences affect import-ready timings. CPU snapshots are raw; sustained samples are not peak RAM. No verified cross-app favourites, custom groups, numeric Nuvio switching, merged-source fallback, installed storage or addon benchmarks yet. The synthetic addon and failure route are fixtures for a later verified setup. Emulator software decoding differs from ARMv7 hardware.']
+              text='\n'.join(lines)+'\n'; save('summary.md',text)
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(text)
+              if any(statuses.get(v,{}).get('playback')!='verified' or statuses[v].get('sustained')!='completed with periodic video and segment checks' for v in ('strix','nuvio')) or any(r['test']=='channel switch' and r['status']!='verified' for r in rows): raise SystemExit('One or more playback checks unverified; see report artifact.')
+
+          if __name__=='__main__': main()
+          PYPLAY
+          /usr/bin/python3 -m py_compile "$GITHUB_WORKSPACE/playback.py"
+      - name: Test both applications on Android TV emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SWITCHES: ${{ inputs.switches }}
+          PLAYBACK_MINUTES: ${{ inputs.playback_minutes }}
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          cores: 2
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          script: /usr/bin/python3 "$GITHUB_WORKSPACE/playback.py"
+      - name: Upload results even if setup or playback fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-playback-benchmark-report
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14
