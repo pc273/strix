@@ -15,6 +15,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
+import coil3.SingletonImageLoader
+import dev.strix.core.data.StorageStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -27,6 +34,26 @@ import dev.strix.feature.channels.components.GlassButton
 
 @Composable
 internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit, onSync: () -> Unit, openStreams: Boolean = false) {
+    val context = LocalContext.current
+    val maintenanceScope = rememberCoroutineScope()
+    var storageBusy by remember { mutableStateOf(false) }
+    var storageText by remember { mutableStateOf("") }
+    var storageConfirm by remember { mutableStateOf("") }
+    suspend fun storageSummary(): String = withContext(Dispatchers.IO) {
+        val (channels, programmes) = vm.storageCounts()
+        val disk = SingletonImageLoader.get(context).diskCache
+        "Channels: $channels · EPG entries: $programmes\nDatabase + journal: ${StorageStats.format(StorageStats.catalogueBytes(context))}\nImage disk cache: ${StorageStats.format(disk?.size ?: 0L)} / ${StorageStats.format(disk?.maxSize ?: 0L)}"
+    }
+    fun maintenance(action: suspend () -> Unit = {}) {
+        if (storageBusy) return
+        storageBusy = true
+        maintenanceScope.launch {
+            try { action(); storageText = storageSummary() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { storageText = "Storage operation failed. Try again." }
+            finally { storageBusy = false }
+        }
+    }
     var page by remember { mutableStateOf(if (openStreams) "Streams" else "Menu") }
     var selected by remember { mutableStateOf<Channel?>(if (openStreams) vm.focused() else null) }
     var search by remember { mutableStateOf("") }
@@ -37,7 +64,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     var startFav by remember { mutableStateOf(vm.preferences.startFavourites) }
     var disabled by remember { mutableStateOf(vm.preferences.disabledAddons) }
     var installed by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
-    LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings() }
+    LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings(); if (page == "Storage") { storageConfirm = ""; maintenance() } }
     LaunchedEffect(Unit) { if (openStreams) selected?.let(vm::loadStreams) }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
@@ -69,6 +96,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
         when (page) {
             "Menu" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { GlassButton("Settings", { page = "Settings" }) }
+                item { GlassButton("Storage management", { page = "Storage" }) }
                 item { GlassButton("Search addon catalogues", { page = "Addons" }) }
                 item { GlassButton("Manage addons", { page = "Manage addons" }) }
                 item { GlassButton("Library (${library.size})", { page = "Library" }) }
@@ -88,6 +116,27 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 item { Text("Custom XMLTV EPG URL (XML or GZIP)", color = StrixPalette.OnBackground) }
                 item { MenuField(epg, { epg = it }, { hideKeyboard() }) }
                 item { GlassButton("Save and refresh EPG", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
+            }
+            "Storage" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Text(if (storageBusy) "Working…" else storageText, color = StrixPalette.OnBackground) }
+                item { Text("Clearing caches preserves sources, channel numbers, groups and favourites. Database space may be reused rather than immediately released.", color = StrixPalette.Muted) }
+                item { GlassButton("Refresh storage info", { maintenance() }) }
+                item { GlassButton("Clear image cache", { if (!storageBusy) storageConfirm = "images" }) }
+                item { GlassButton("Clear EPG cache", { if (!storageBusy) storageConfirm = "guide" }) }
+                if (storageConfirm.isNotEmpty()) {
+                    item { Text("Clear ${if (storageConfirm == "images") "downloaded logos" else "downloaded programme guide"}?", color = StrixPalette.OnBackground) }
+                    item { GlassButton("Confirm clear", {
+                        val target = storageConfirm; storageConfirm = ""
+                        maintenance {
+                            if (target == "images") {
+                                val loader = SingletonImageLoader.get(context)
+                                loader.memoryCache?.clear()
+                                withContext(Dispatchers.IO) { loader.diskCache?.clear() }
+                            } else vm.clearGuideCache()
+                        }
+                    }) }
+                    item { GlassButton("Cancel", { storageConfirm = "" }) }
+                }
             }
             "Manage addons" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(installed, key = { it.first }) { (key, label) ->

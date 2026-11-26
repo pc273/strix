@@ -177,6 +177,8 @@ class ChannelsViewModel
         }
         fun setCycle(value: Boolean) { preferences.cycle = value; cycle.value = value }
         fun clearSearch() { query.value = "" }
+        suspend fun storageCounts(): Pair<Int, Int> = channelRepository.channelCount() to epgRepository.cachedProgrammeCount()
+        suspend fun clearGuideCache() = epgRepository.clearCache()
         fun refreshEpg(url: String) {
             preferences.epgUrl = url.trim()
             viewModelScope.launch { epgRepository.refresh() }
