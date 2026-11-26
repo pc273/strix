@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "dev.strix.mobile"
-    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 1; versionName = "0.3.0-dev" }
+    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 2; versionName = "0.4.0-dev" }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
 }
 dependencies {
@@ -17,6 +17,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.zxing.core)
+    implementation("io.coil-kt.coil3:coil:3.4.0")
+    implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.media3.exoplayer)
