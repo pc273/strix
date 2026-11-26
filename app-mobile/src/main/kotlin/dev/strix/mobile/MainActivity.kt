@@ -25,6 +25,8 @@ import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dev.strix.core.data.TvPreferences
 import dev.strix.core.data.ChannelSources
+import dev.strix.core.data.ChannelNumbers
+import dev.strix.core.data.sync.ConfigBackup
 import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.core.data.ChannelGroup
 import coil3.load
@@ -103,7 +105,7 @@ class MainActivity : ComponentActivity() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSearch>?) = size > 32
     }
     private fun cancelTask() { operation++; job?.cancel(); job = null; busy = false }
-    private fun showChannels(list: ListView, channels: List<Channel>, click: (Channel) -> Unit) {
+    private fun showChannels(list: ListView, channels: List<Channel>, move: ((String,String) -> Unit)? = null, click: (Channel) -> Unit) {
         val favourites = prefs.favourites.toHashSet()
         list.adapter = object : BaseAdapter() {
             override fun getCount() = channels.size
@@ -116,16 +118,27 @@ class MainActivity : ComponentActivity() {
                     addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER }, LinearLayout.LayoutParams(dp(60),dp(44)))
                     addView(TextView(this@MainActivity).apply { textSize = 16f; setTextColor(Color.WHITE); setPadding(dp(12),0,0,0) }, LinearLayout.LayoutParams(0,-2,1f))
                 }
-                val c = getItem(position)
+                val c = prefs.numbered(getItem(position))
                 (row.getChildAt(0) as ImageView).load(c.logoUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }) {
                     placeholder(android.R.drawable.ic_menu_gallery); error(android.R.drawable.ic_menu_gallery); fallback(android.R.drawable.ic_menu_gallery)
                     size(dp(60),dp(44))
                 }
-                (row.getChildAt(1) as TextView).text = (if (c.id.value in favourites) "★ " else "") + c.label + (c.group?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+                (row.getChildAt(1) as TextView).text = (if (c.id.value in favourites) "★ " else "") + (if(c.remoteNumber > 0) "${c.remoteNumber} · " else "") + c.label + (c.group?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+                if (move != null) row.setOnDragListener { _, event ->
+                    val from = event.localState as? String
+                    when (event.action) {
+                        android.view.DragEvent.ACTION_DRAG_STARTED -> from != null
+                        android.view.DragEvent.ACTION_DROP -> { if (from != null && from != c.id.value) move(from,c.id.value); true }
+                        else -> true
+                    }
+                } else row.setOnDragListener(null)
                 return row
             }
         }
         list.setOnItemClickListener { _,_,pos,_ -> click(channels[pos]) }
+        list.onItemLongClickListener = if (move == null) null else AdapterView.OnItemLongClickListener { _,view,pos,_ ->
+            view.startDragAndDrop(android.content.ClipData.newPlainText("channel", ""), View.DragShadowBuilder(view),channels[pos].id.value,0)
+        }
     }
     private suspend fun groupChannels(ids: List<String>): List<Channel> {
         val library = prefs.library.associateBy { it.id.value }
@@ -167,7 +180,7 @@ class MainActivity : ComponentActivity() {
                 }.show()
             }
         }
-        status.text = "Groups sync to V4 TV. Use channel details to add or reorder channels."
+        status.text = "Groups sync to TV. Hold and drag a channel onto another row to reorder; use Bulk edit to add or remove multiple channels."
     }
     private fun chooseGroups(c: Channel, returnTo: () -> Unit) {
         val groups = prefs.groups
@@ -240,16 +253,29 @@ class MainActivity : ComponentActivity() {
         val selected = prefs.groups.indexOfFirst { it.key == groupKey }; spinner.setSelection(if(selected>=0) selected+2 else if(favouritesOnly) 1 else 0)
         val query = field(body, "Search channels")
         val list = ListView(this); body.addView(list, LinearLayout.LayoutParams(-1,0,1f))
+        var displayed = emptyList<Channel>()
         fun load() = task("Loading channels…") {
             val q = query.text.toString().trim()
             val chosen = prefs.groups.firstOrNull { it.key == groupKey }
             val channels = if (chosen != null || favouritesOnly) groupChannels(chosen?.ids ?: prefs.favourites).filter { q.isBlank() || it.label.contains(q,true) }
                 else (repository.observeChannels(q.takeIf { it.isNotBlank() }).first() + prefs.library.filter { q.isBlank() || it.label.contains(q,true) }).distinctBy { it.id }
-            showChannels(list,channels) { if (!busy) channel(it) }
+            displayed = channels
+            val saved = chosen != null || favouritesOnly
+            val order = chosen?.ids ?: prefs.favourites
+            val move: ((String,String)->Unit)? = if(saved && q.isBlank()) { from,to ->
+                val a=order.indexOf(from); val b=order.indexOf(to)
+                if(a>=0 && b>=0) {
+                    val next=order.toMutableList();next.add(b,next.removeAt(a))
+                    if(chosen==null)prefs.favourites=next else prefs.groups=prefs.groups.map{if(it.key==chosen.key)it.copy(ids=next) else it}
+                    home()
+                }
+            } else null
+            showChannels(list,channels,move) { if (!busy) channel(it) }
             status.text = "${channels.size} channels" + if (credentials.current() == null) " · Add a source or pull settings from TV" else ""
         }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; body.addView(controls, body.childCount-1)
         controls.addView(Button(this).apply { text = "Search"; setOnClickListener { if (!busy) load() } },LinearLayout.LayoutParams(0,-2,1f))
+        controls.addView(Button(this).apply { text="Bulk edit"; setOnClickListener { if (!busy) bulkEdit(displayed) } }, LinearLayout.LayoutParams(0,-2,1f))
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
@@ -258,6 +284,34 @@ class MainActivity : ComponentActivity() {
             }
         }
         load()
+    }
+    private fun bulkEdit(channels: List<Channel>) {
+        if(channels.isEmpty()){status.text="No channels to edit";return}
+        val rows=channels.distinctBy{it.id}.take(1000)
+        val picked=BooleanArray(rows.size)
+        val dialog=AlertDialog.Builder(this).setTitle("Select channels (${rows.size})")
+            .setMultiChoiceItems(rows.map{it.label}.toTypedArray(),picked){_,i,checked->picked[i]=checked}
+            .setNeutralButton("Select all",null).setNegativeButton("Cancel",null).setPositiveButton("Continue"){_,_->
+                val selected=rows.filterIndexed{i,_->picked[i]};if(selected.isNotEmpty())bulkDestination(selected)
+            }.create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{picked.fill(true);rows.indices.forEach{dialog.listView.setItemChecked(it,true)}}};dialog.show()
+    }
+    private fun bulkDestination(channels: List<Channel>) {
+        val groups=prefs.groups
+        val names=listOf("Favourites")+groups.map{it.name}
+        AlertDialog.Builder(this).setTitle("Choose destination group").setItems(names.toTypedArray()){_,i->
+            val key=groups.getOrNull(i-1)?.key
+            AlertDialog.Builder(this).setTitle(names[i]).setItems(arrayOf("Add selected channels","Remove selected channels")){_,action->
+                val ids=channels.map{it.id.value}.toSet()
+                val old=if(key==null)prefs.favourites else groups.first{it.key==key}.ids
+                val next=if(action==0)(old+ids).distinct() else old.filterNot{it in ids}
+                val success=runCatching{
+                    if(key==null){require(next.size<=5000);prefs.favourites=next}
+                    else prefs.groups=groups.map{if(it.key==key)it.copy(ids=next)else it}
+                }.isSuccess
+                if(success)home() else status.text="Group capacity reached; nothing changed"
+            }.show()
+        }.show()
     }
     private fun settings() {
         val body = screen("settings", "Sources and preferences")
@@ -291,6 +345,14 @@ class MainActivity : ComponentActivity() {
                 status.text = "Saved. Use Sync TV to send settings."
             } }
             button(body,"Manage addons") { manageAddons() }
+            toggle(body,"Prefer last working source on this device",prefs.preferLastWorking).setOnCheckedChangeListener{_,checked->prefs.preferLastWorking=checked}
+            button(body,"Import existing playlist channel numbers") { task("Importing existing numbers…") {
+                val oldNumbers = prefs.channelNumbers
+                val next = ChannelNumbers.importExisting(oldNumbers, repository.observeChannels().first())
+                prefs.channelNumbers = next
+                status.text = "Imported ${next.size-oldNumbers.size} numbers; ${next.size} saved. Sync to TV."
+            } }
+            button(body,"Backup / restore configuration") { backups() }
             button(body,"Refresh EPG") { task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" } }
             status.text = "Changes are local until you sync."
         }
@@ -393,6 +455,11 @@ class MainActivity : ComponentActivity() {
                         if(runCatching{ChannelSources.validate(updated)}.isFailure){status.text="Source is already merged elsewhere or the source limit was reached";return@setPositiveButton}
                         if(!saveAddon(source)||!saveAddon(target))return@setPositiveButton
                         prefs.sourceGroups=updated
+                        val sourceKey=ChannelNumbers.key(source);val targetKey=ChannelNumbers.key(target)
+                        if(sourceKey!=targetKey && sourceKey in prefs.channelNumbers){
+                            val numbers=prefs.channelNumbers;val sourceNumber=numbers.getValue(sourceKey)
+                            prefs.channelNumbers=(numbers-sourceKey).let{if(targetKey in it)it else it+(targetKey to sourceNumber)}
+                        }
                         val replaced=old[id]?:listOf(id)
                         fun remap(values:List<String>)=values.map{if(it in replaced)anchor else it}.distinct()
                         prefs.favourites=remap(prefs.favourites);prefs.groups=prefs.groups.map{it.copy(ids=remap(it.ids))}
@@ -422,6 +489,7 @@ class MainActivity : ComponentActivity() {
     private fun channel(c: Channel, returnTo: () -> Unit = { home() }) {
         val body = screen("channel",c.label); backAction=returnTo
         button(body,"Play") { play(c,false){channel(c,returnTo)} }
+        button(body,"Remote number: ${prefs.numbered(c).remoteNumber.takeIf { it > 0 } ?: "Unassigned"}") { editNumber(c, returnTo) }
         button(body,"Merge as source into another channel") { mergeInto(c){channel(c,returnTo)} }
         button(body,"Manage playback sources") { sourceEditor(c){channel(c,returnTo)} }
         button(body,if (c.id.value in prefs.favourites) "Remove favourite" else "Add favourite") {
@@ -449,6 +517,58 @@ class MainActivity : ComponentActivity() {
             status.text="Programme guide"
         } }
     }
+    private fun editNumber(c: Channel, returnTo: () -> Unit) {
+        if (!saveAddon(c)) return
+        val key = ChannelNumbers.key(c)
+        val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.numbered(c).remoteNumber.takeIf{it>0}?.toString().orEmpty()); hint="1–99999" }
+        val dialog = AlertDialog.Builder(this).setTitle("Remote number · ${c.label}").setView(input)
+            .setMessage("Custom numbers take priority over playlist numbers. A displaced playlist channel can be assigned another number.")
+            .setNegativeButton("Cancel",null).setNeutralButton("Reset"){_,_->prefs.channelNumbers=prefs.channelNumbers-key;channel(c,returnTo)}.setPositiveButton("Save",null).create()
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val n = input.text.toString().toIntOrNull()
+            if(n == null || n !in 1..99999) { input.error="Enter 1–99999";return@setOnClickListener }
+            val result = runCatching { ChannelNumbers.assign(prefs.channelNumbers,key,n) }
+            if(result.isFailure) { input.error="Number already assigned; reset that channel first";return@setOnClickListener }
+            prefs.channelNumbers=result.getOrThrow();dialog.dismiss();channel(c,returnTo)
+        } };dialog.show()
+    }
+    private var backupPassword: CharArray? = null
+    private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val password = backupPassword; backupPassword = null
+        if(uri != null && password != null) task("Writing encrypted backup…") {
+            try { val snapshot = config.snapshot().toString().toByteArray(Charsets.UTF_8)
+                withContext(Dispatchers.IO) { val bytes=ConfigBackup.encrypt(password,snapshot); requireNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) } }
+                status.text="Backup saved"
+            } finally { password.fill('\u0000') }
+        } else password?.fill('\u0000')
+    }
+    private val readBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val password=backupPassword; backupPassword=null
+        if(uri != null && password != null) task("Restoring configuration…") {
+            try { val snapshot=withContext(Dispatchers.IO) {
+                val bytes=requireNotNull(contentResolver.openInputStream(uri)).use { stream ->
+                    val buffer=java.io.ByteArrayOutputStream(); val chunk=ByteArray(8192)
+                    while(true){val n=stream.read(chunk);if(n<0)break;require(buffer.size()+n<=ConfigBackup.MAX_FILE);buffer.write(chunk,0,n)};buffer.toByteArray()
+                };JSONObject(ConfigBackup.decrypt(password,bytes).toString(Charsets.UTF_8))
+            }; config.apply(snapshot);status.text="Restored. Sync to TV when ready."
+            } finally { password.fill('\u0000') }
+        } else password?.fill('\u0000')
+    }
+    private fun backups() {
+        val body=screen("backup","Encrypted configuration backup");backAction={settings()}
+        fun ask(restore:Boolean) {
+            val input=EditText(this).apply{inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;hint="Password (8+ characters)"}
+            val dialog=AlertDialog.Builder(this).setTitle(if(restore)"Restore replaces phone configuration" else "Encrypt backup").setView(input)
+                .setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create()
+            dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if(input.length()<8){input.error="Use at least 8 characters";return@setOnClickListener}
+                backupPassword?.fill('\u0000');backupPassword=input.text.toString().toCharArray();input.text.clear();dialog.dismiss()
+                if(restore)readBackup.launch(arrayOf("*/*")) else createBackup.launch("strix-settings.strixbackup")
+            } };dialog.show()
+        }
+        button(body,"Export encrypted backup"){ask(false)};button(body,"Restore encrypted backup"){ask(true)}
+        status.text="Includes sources, groups, favourites, numbers and settings. Keep the password safe. Does not include video or guide caches."
+    }
     private var vodId: String? = null
     private val history by lazy { getSharedPreferences("mobile_watch_positions",MODE_PRIVATE) }
     private fun play(c: Channel, vod: Boolean = false, returnTo: () -> Unit = { home() }) {
@@ -458,7 +578,7 @@ class MainActivity : ComponentActivity() {
             val source=credentials.current() as? StreamSourceConfig.Combined
             val urls=source?.addonUrls.orEmpty()
             val refs=if(vod) (listOf(c.streamUrl)+addons.alternateReferences(c.streamUrl,urls)).filter{ChannelSources.allowed(it,urls,prefs.disabledAddons,addons)}
-                else ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons)
+                else prefs.prioritise(c,ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons))
             suspend fun resolve(ref:String):List<PlaybackOption> = if(ref.startsWith("addon:")) {
                 if(ChannelSources.allowed(ref,urls,prefs.disabledAddons,addons)) addons.streams(ref,urls,allowMetadataFallback=!vod) else emptyList()
             } else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
@@ -467,7 +587,7 @@ class MainActivity : ComponentActivity() {
                 val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource);liveController=controller
                 controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
                 pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream"}}}
-                controller.play(c.id.value,{refs},{resolve(it)});return@task
+                controller.play(c.id.value,{refs},{resolve(it)},onWorking={prefs.remember(c,it)});return@task
             }
             val opts=refs.flatMap{ref->try{resolve(ref)}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}}.distinctBy{it.url to it.headers}.take(60)
             if(opts.isEmpty()){ status.text="No compatible stream"; return@task }
@@ -482,5 +602,5 @@ class MainActivity : ComponentActivity() {
     private fun release(){savePosition();pictureJob?.cancel();pictureJob=null;val live=liveController;if(live!=null)live.release() else player?.release();liveController=null;player=null;vodId=null}
     override fun onStop(){super.onStop();savePosition();if(liveController!=null)liveController?.pause() else player?.pause()}
     override fun onStart(){super.onStart();liveController?.resume()}
-    override fun onDestroy(){job?.cancel();release();super.onDestroy()}
+    override fun onDestroy(){backupPassword?.fill('\u0000');backupPassword=null;job?.cancel();release();super.onDestroy()}
 }
