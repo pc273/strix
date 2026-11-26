@@ -201,7 +201,7 @@ class StreamPlaybackController(
             // Exit the listener callback before mutating the player again.
             delay(100)
             if (id != generation) return@launch
-            if (retryCount == 0) {
+            if (retryCount == 0 && key?.startsWith("addon:") != true) {
                 val ok = start(failed)
                 retryCount = 1
                 if (ok) return@launch
