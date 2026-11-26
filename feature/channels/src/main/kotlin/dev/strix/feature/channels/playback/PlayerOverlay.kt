@@ -81,7 +81,7 @@ fun PlayerOverlay(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "${channel.channelNumber}   ${channel.label}",
+                text = "${channel.remoteNumber}   ${channel.label}",
                 color = StrixPalette.OnBackground,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,

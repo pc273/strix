@@ -197,6 +197,8 @@ fun ChannelsScreen(
                 onSearchFocusChanged = { searchFocused = it },
                 onChangeSource = onChangeSource,
                 onOpenGuide = onOpenGuide,
+                onRefresh = viewModel::refreshCurrent,
+                isRefreshing = state.isRefreshing,
             )
             if (categories.isNotEmpty()) {
                 CategoryRail(

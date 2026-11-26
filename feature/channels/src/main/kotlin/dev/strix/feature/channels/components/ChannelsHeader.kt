@@ -39,6 +39,8 @@ fun ChannelsHeader(
     onSearchFocusChanged: (Boolean) -> Unit,
     onChangeSource: () -> Unit,
     onOpenGuide: () -> Unit,
+    onRefresh: () -> Unit,
+    isRefreshing: Boolean,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -68,6 +70,7 @@ fun ChannelsHeader(
                     .focusRequester(searchFocus)
                     .onFocusChanged { onSearchFocusChanged(it.isFocused) },
         )
+        GlassButton(label = stringResource(if (isRefreshing) R.string.channels_loading else R.string.channels_refresh), onClick = onRefresh)
         GlassButton(label = stringResource(R.string.channels_tv_guide), onClick = onOpenGuide)
         GlassButton(label = stringResource(R.string.channels_change_source), onClick = onChangeSource)
     }

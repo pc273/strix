@@ -31,7 +31,7 @@ fun StrixNavHost() {
                 OnboardingScreen(
                     onDone = {
                         navController.navigate(Routes.CHANNELS) {
-                            popUpTo(Routes.ONBOARDING) { inclusive = true }
+                            popUpTo(if (navController.previousBackStackEntry?.destination?.route == Routes.CHANNELS) Routes.CHANNELS else Routes.ONBOARDING) { inclusive = true }
                             launchSingleTop = true
                         }
                     },

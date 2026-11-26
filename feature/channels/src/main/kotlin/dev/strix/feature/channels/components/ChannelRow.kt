@@ -72,7 +72,7 @@ fun ChannelRow(
             modifier = surface.fillMaxSize().padding(horizontal = 14.dp),
         ) {
             Text(
-                text = channel.channelNumber.toString(),
+                text = channel.remoteNumber.toString(),
                 color = StrixPalette.Muted,
                 fontSize = 13.sp,
                 maxLines = 1,

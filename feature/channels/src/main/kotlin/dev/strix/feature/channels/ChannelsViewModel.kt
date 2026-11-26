@@ -15,6 +15,8 @@ import dev.strix.core.domain.repository.ChannelRepository
 import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelCategory
 import dev.strix.core.model.StreamSourceConfig
+import dev.strix.core.model.PlaybackOption
+import dev.strix.core.network.addon.AddonClient
 import dev.strix.core.model.epg.NowNext
 import dev.strix.core.player.StrixPlayerFactory
 import dev.strix.core.player.playback.StreamPlaybackController
@@ -66,8 +68,9 @@ class ChannelsViewModel
         private val epgRepository: EpgRepository,
         playerFactory: StrixPlayerFactory,
         private val credentialStore: CredentialStore,
+        private val addonClient: AddonClient,
     ) : ViewModel() {
-        private val controller = StreamPlaybackController(playerFactory.createPreview(), viewModelScope)
+        private val controller = StreamPlaybackController(playerFactory.createPreview(), viewModelScope, playerFactory::mediaSource)
 
         /** The single ExoPlayer instance the UI binds its PlayerView to. */
         val player: ExoPlayer get() = controller.player
@@ -166,10 +169,27 @@ class ChannelsViewModel
             viewModelScope.launch {
                 previewChannel.collectLatest { channel ->
                     if (mutableMode.value == ScreenMode.Browsing && channel != null) {
-                        controller.play(channel.streamUrl)
+                        playChannel(channel)
                     }
                 }
             }
+        }
+
+        private fun playChannel(channel: Channel) {
+            controller.play(channel.id.value,
+                references = {
+                    val config = credentialStore.current() as? StreamSourceConfig.Combined
+                    controller.configureBuffer(config?.bufferSeconds ?: 10, config?.lowRam ?: true)
+                    // Primary first, then alternate variants. Resolve addon URLs only if needed.
+                    listOf(channel.streamUrl) + channelRepository.variants(channel.id).map { it.streamUrl }
+                },
+                resolve = { reference ->
+                    if (reference.startsWith("addon:")) {
+                        val source = credentialStore.current() as? StreamSourceConfig.Combined
+                        addonClient.streams(reference, source?.addonUrls.orEmpty())
+                    } else listOf(PlaybackOption(reference))
+                },
+            )
         }
 
         fun onIntent(intent: ChannelsIntent) {
@@ -194,7 +214,7 @@ class ChannelsViewModel
         ) {
             focusedChannel.value = channel
             mutableLanding.value = PendingLanding(listIndex, channel.id.value)
-            controller.play(channel.streamUrl)
+            playChannel(channel)
             mutableMode.value = ScreenMode.Fullscreen
         }
 
@@ -237,7 +257,13 @@ class ChannelsViewModel
             }
         }
 
+        fun refreshCurrent() {
+            if (refreshing.value) return
+            viewModelScope.launch { credentialStore.current()?.let { refresh(it) } }
+        }
+
         private fun refresh(source: StreamSourceConfig) {
+            if (refreshing.value) return
             viewModelScope.launch {
                 refreshing.value = true
                 errorRes.value = null
