@@ -48,23 +48,38 @@ jobs:
           STRIX_CERT_SHA256: ${{ vars.STRIX_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          fail() { echo "::error::$*" >&2; exit 1; }
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -n "$SDK"
-          APKSIGNER=$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          test -x "$APKSIGNER"
+          [[ -n "$SDK" && -d "$SDK" ]] || fail "Android SDK not found."
+          # Pin the CLI output format; newer apksigner versions can label signers differently.
+          TOOLS_VERSION=35.0.0
+          APKSIGNER="$SDK/build-tools/$TOOLS_VERSION/apksigner"
+          if [[ ! -x "$APKSIGNER" ]]; then
+            SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$SDKMANAGER" ]]; then
+              SDKMANAGER=$(command -v sdkmanager) || fail "sdkmanager not found."
+            fi
+            "$SDKMANAGER" --sdk_root="$SDK" "build-tools;$TOOLS_VERSION" || fail "Cannot install pinned Android build-tools."
+          fi
+          [[ -x "$APKSIGNER" ]] || fail "Pinned apksigner not found: $APKSIGNER"
+          echo "Using $APKSIGNER"
           EXPECTED=${STRIX_CERT_SHA256,,}
-          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]] || fail "Invalid expected certificate fingerprint."
           shopt -s nullglob
           for module in app app-mobile; do
-            apks=("$HOME"/.strix-build/strix/"$module"/outputs/apk/release/*.apk)
-            [[ ${#apks[@]} -eq 1 ]]
-            result=$("$APKSIGNER" verify --print-certs "${apks[0]}")
-            actual=$(printf '%s\n' "$result" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-            count=$(printf '%s\n' "$result" | grep -cE '^Signer #[0-9]+ certificate SHA-256 digest: ')
-            if [[ "$count" != 1 || "${actual,,}" != "$EXPECTED" ]]; then
-              echo "::error::Signing certificate mismatch for $module. Refusing to publish."
-              exit 1
+            apk_dir="$HOME/.strix-build/strix/$module/outputs/apk/release"
+            apks=("$apk_dir"/*.apk)
+            [[ ${#apks[@]} -eq 1 ]] || fail "Expected exactly one APK for $module in $apk_dir; found ${#apks[@]}."
+            echo "Verifying ${apks[0]}"
+            if ! result=$("$APKSIGNER" verify --print-certs "${apks[0]}" 2>&1); then
+              printf '%s\n' "$result"
+              fail "APK signature verification failed for $module."
             fi
+            printf '%s\n' "$result"
+            mapfile -t digests < <(printf '%s\n' "$result" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$/\1/p')
+            [[ ${#digests[@]} -eq 1 ]] || fail "Expected one signer certificate digest for $module; found ${#digests[@]}."
+            actual=${digests[0],,}
+            [[ "$actual" == "$EXPECTED" ]] || fail "Signing certificate mismatch for $module. Refusing to publish."
             echo "$module: signature verified ($actual)"
           done
       - name: Verify packaged baseline profiles
