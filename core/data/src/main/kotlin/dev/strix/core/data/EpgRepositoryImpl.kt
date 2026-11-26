@@ -20,7 +20,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.zip.GZIPInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,21 +50,24 @@ class EpgRepositoryImpl
         private val tvPreferences: TvPreferences,
     ) : EpgRepository {
         private val xmltvParser = XmltvParser()
-        private val cache = ConcurrentHashMap<String, Cached>()
+        private val cache = object : LinkedHashMap<String, Cached>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?): Boolean = size > 256
+        }
+        private val refreshLock = Mutex()
 
         override suspend fun nowNext(channel: Channel): NowNext? =
             withContext(dispatchers.io) {
                 val id = channel.id.value
                 val row = channelDao.findByChannelId(id) ?: return@withContext null
 
-                cache[id]?.takeIf { it.expiresAt > now() }?.let { return@withContext it.value }
+                synchronized(cache) { cache[id]?.takeIf { it.expiresAt > now() } }?.let { return@withContext it.value }
 
                 val offsetHours = row.timeshift.takeIf { it > 0 } ?: 0
                 val refSec = now() / 1000 - offsetHours * SECONDS_PER_HOUR
                 val epgId = row.epgChannelId ?: channelDao.epgSibling(row.epgBaseKey)?.epgChannelId
 
                 val nowNext = fromXmltv(epgId, refSec) ?: fromProvider(row, offsetHours, refSec)
-                if (nowNext != null) cache[id] = Cached(nowNext, now() + TTL_MS)
+                if (nowNext != null) synchronized(cache) { cache[id] = Cached(nowNext, now() + TTL_MS) }
                 nowNext
             }
 
@@ -132,7 +136,10 @@ class EpgRepositoryImpl
         }
 
         override suspend fun refresh() =
-            withContext(dispatchers.io) {
+            withContext(dispatchers.io) { refreshLock.withLock {
+                val currentSec = now() / 1000
+                val earliest = currentSec - 2 * 86400L
+                val latest = currentSec + 7 * 86400L
                 val ids = channelDao.distinctEpgChannelIds().mapTo(HashSet()) { normalizeEpgId(it) }
                 if (ids.isEmpty()) return@withContext
                 try {
@@ -147,6 +154,7 @@ class EpgRepositoryImpl
                         // failed/empty download leaves the previous one intact.
                         val batch = ArrayList<EpgProgrammeEntity>(INSERT_BATCH)
                         var cleared = false
+                        var accepted = 0
 
                         suspend fun flush() {
                             if (batch.isEmpty()) return
@@ -163,24 +171,26 @@ class EpgRepositoryImpl
                         raw.reset()
                         (if (gzip) GZIPInputStream(raw) else raw).use { stream ->
                             xmltvParser.parse(stream, keep = { it in ids }) { programme ->
+                                if (accepted >= MAX_EPG_ROWS || programme.stopSec <= earliest || programme.startSec >= latest || programme.stopSec <= programme.startSec) return@parse
+                                accepted++
                                 batch +=
                                     EpgProgrammeEntity(
                                         normChannelId = programme.normChannelId,
                                         startSec = programme.startSec,
                                         stopSec = programme.stopSec,
-                                        title = programme.title,
-                                        description = programme.description,
+                                        title = programme.title.take(256),
+                                        description = programme.description?.take(1024),
                                     )
                                 if (batch.size >= INSERT_BATCH) flush()
                             }
                         }
                         flush()
-                        if (cleared) cache.clear()
+                        if (cleared) synchronized(cache) { cache.clear() }
                     }
                 } catch (ignored: IOException) {
                     // No XMLTV this time; the provider fallback still serves EPG.
                 }
-            }
+            } }
 
         private fun toNowNext(
             entries: List<XtreamEpgEntry>,
@@ -201,7 +211,7 @@ class EpgRepositoryImpl
             val end = stopTs ?: return null
             val title = titleBase64?.let(::decodeBase64)?.takeIf { it.isNotBlank() } ?: return null
             val description = descriptionBase64?.let(::decodeBase64)?.takeIf { it.isNotBlank() }
-            return EpgProgramme(title = title, startEpochSec = start, endEpochSec = end, description = description)
+            return EpgProgramme(title = title.take(256), startEpochSec = start, endEpochSec = end, description = description?.take(1024))
         }
 
         private fun streamIdOf(channelId: String): Long? = channelId.substringAfterLast(':').toLongOrNull()
@@ -226,6 +236,7 @@ class EpgRepositoryImpl
             const val EPG_LIMIT = 4
             const val AROUND_LIMIT = 6
             const val INSERT_BATCH = 500
+            const val MAX_EPG_ROWS = 100_000
             const val TTL_MS = 5 * 60 * 1000L
             const val SECONDS_PER_HOUR = 3600L
             const val XMLTV_URL = "https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz"
