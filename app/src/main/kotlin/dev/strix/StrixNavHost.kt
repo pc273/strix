@@ -14,6 +14,7 @@ import dev.strix.core.designsystem.theme.StrixTheme
 import dev.strix.feature.channels.ChannelsRoute
 import dev.strix.feature.epg.EpgTimelineRoute
 import dev.strix.feature.onboarding.OnboardingScreen
+import dev.strix.feature.onboarding.SyncScreen
 
 /** App navigation: onboarding (first run) -> channel home (which hosts its own player). */
 @Composable
@@ -29,6 +30,7 @@ fun StrixNavHost() {
         NavHost(navController = navController, startDestination = start) {
             composable(Routes.ONBOARDING) {
                 OnboardingScreen(
+                    onSync = { navController.navigate("sync") },
                     onDone = {
                         navController.navigate(Routes.CHANNELS) {
                             popUpTo(if (navController.previousBackStackEntry?.destination?.route == Routes.CHANNELS) Routes.CHANNELS else Routes.ONBOARDING) { inclusive = true }
@@ -41,7 +43,16 @@ fun StrixNavHost() {
                 ChannelsRoute(
                     onChangeSource = { navController.navigate(Routes.ONBOARDING) },
                     onOpenGuide = { navController.navigate(Routes.EPG) },
+                    onSync = { navController.navigate("sync") },
                 )
+            }
+            composable("sync") {
+                SyncScreen(onBack = { navController.popBackStack() }, onApplied = {
+                    navController.navigate(Routes.CHANNELS) {
+                        popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                })
             }
             composable(Routes.EPG) {
                 EpgTimelineRoute(onBack = { navController.popBackStack() })

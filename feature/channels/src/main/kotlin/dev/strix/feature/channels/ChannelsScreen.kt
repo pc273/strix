@@ -82,6 +82,7 @@ fun ChannelsScreen(
     onChangeSource: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier,
+    onSync: () -> Unit = onChangeSource,
 ) {
     val starting by viewModel.starting.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
@@ -336,7 +337,7 @@ fun ChannelsScreen(
             onChannelStep = viewModel::cycleChannel,
         )
 
-        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menu = false })
+        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menu = false }, onSync = { menu = false; onSync() })
         if (starting) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
         if (!menu) KeypadOverlay(input = keypadInput, tuning = keypadTuning)
     }

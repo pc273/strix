@@ -12,6 +12,7 @@ fun ChannelsRoute(
     onChangeSource: () -> Unit,
     onOpenGuide: () -> Unit,
     viewModel: ChannelsViewModel = hiltViewModel(),
+    onSync: () -> Unit = onChangeSource,
 ) {
-    ChannelsScreen(viewModel = viewModel, onChangeSource = onChangeSource, onOpenGuide = onOpenGuide)
+    ChannelsScreen(viewModel = viewModel, onChangeSource = onChangeSource, onOpenGuide = onOpenGuide, onSync = onSync)
 }

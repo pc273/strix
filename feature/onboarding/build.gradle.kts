@@ -16,6 +16,7 @@ dependencies {
     implementation(projects.core.model)
     implementation(projects.core.common)
     implementation(projects.core.domain)
+    implementation(projects.core.data)
     implementation(projects.core.designsystem)
 
     implementation(libs.androidx.lifecycle.viewmodel.compose)

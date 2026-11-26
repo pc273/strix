@@ -26,7 +26,7 @@ import dev.strix.core.model.Channel
 import dev.strix.feature.channels.components.GlassButton
 
 @Composable
-internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit) {
+internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit, onSync: () -> Unit) {
     var page by remember { mutableStateOf("Menu") }
     var selected by remember { mutableStateOf<Channel?>(null) }
     var search by remember { mutableStateOf("") }
@@ -70,6 +70,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 item { GlassButton("Available streams for current channel", { vm.focused()?.let { selected = it; page = "Streams"; vm.loadStreams(it) } }) }
                 item { GlassButton("TV guide", onGuide) }
                 item { GlassButton("Refresh IPTV", { vm.refreshCurrent(); onClose() }) }
+                item { GlassButton("Pair mobile / Sync", onSync) }
                 item { GlassButton("Change source", onSource) }
             }
             "Settings" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {

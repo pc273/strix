@@ -35,6 +35,7 @@ fun OnboardingScreen(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: OnboardingViewModel = hiltViewModel(),
+    onSync: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -49,6 +50,7 @@ fun OnboardingScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        if (onSync != null) androidx.tv.material3.Button(onClick = onSync) { Text("Pair Strix Mobile") }
         when (state.phase) {
             OnboardingPhase.Starting ->
                 Text(
