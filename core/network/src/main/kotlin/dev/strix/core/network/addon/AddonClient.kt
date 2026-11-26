@@ -22,6 +22,17 @@ import javax.inject.Singleton
 @Singleton
 class AddonClient @Inject constructor(client: OkHttpClient) {
     private val http = client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+    private data class CachedManifest(val fetched: Long, val data: JSONObject)
+    private val searchManifests = object : LinkedHashMap<String, CachedManifest>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedManifest>?) = size > 8
+    }
+    private fun searchManifest(url: String): JSONObject {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(searchManifests) { searchManifests[url]?.takeIf { now - it.fetched < 120_000 }?.let { return it.data } }
+        val data = json(base(url))
+        synchronized(searchManifests) { searchManifests[url] = CachedManifest(now, data) }
+        return data
+    }
 
     private fun base(manifest: String): HttpUrl {
         val url = manifest.toHttpUrlOrNull() ?: throw IOException("Invalid addon URL")
@@ -105,22 +116,26 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         output.values.toList()
     }
 
-    suspend fun search(manifestUrl: String, index: Int, query: String): List<Channel> = withContext(Dispatchers.IO) {
-        val manifest = json(base(manifestUrl))
+    suspend fun search(manifestUrl: String, index: Int, query: String, deepFallback: Boolean = true, mediaKind: String? = null, cacheManifest: Boolean = false): List<Channel> = withContext(Dispatchers.IO) {
+        val manifest = if (cacheManifest) searchManifest(manifestUrl) else json(base(manifestUrl))
         val addonName = manifest.string("name") ?: "Addon ${index + 1}"
         val output = LinkedHashMap<String, Channel>()
         for (catalogue in manifest.optJSONArray("catalogs").objects().take(24)) {
             val type = catalogue.string("type") ?: continue
             val id = catalogue.string("id") ?: continue
             val name = catalogue.string("name") ?: id
-            if (!isLive(type, name) && !isLive(type, "$name $addonName")) continue
+            if (mediaKind == null) {
+                if (!isLive(type, name) && !isLive(type, "$name $addonName")) continue
+            } else if (type != mediaKind || isLive(type, name)) continue
             val extras = catalogue.optJSONArray("extra").objects().toList()
-            if (extras.none { it.string("name") == "search" } && catalogue.optJSONArray("extraSupported")?.toString()?.contains("\"search\"") != true) continue
+            val canSearch = extras.any { it.string("name") == "search" } || catalogue.optJSONArray("extraSupported")?.toString()?.contains("\"search\"") == true
+            if (query.isNotBlank() && !canSearch) continue
+            if (query.isBlank() && extras.any { it.string("name") == "search" && it.optBoolean("isRequired") }) continue
             if (extras.any { it.optBoolean("isRequired") && it.string("name") !in setOf("search", "date", "skip") }) continue
-            val filters = mutableListOf("search=$query")
+            val filters = mutableListOf<String>().apply { if (query.isNotBlank()) add("search=$query") }
             if (extras.any { it.string("name") == "date" && it.optBoolean("isRequired") }) filters += "date=${LocalDate.now()}"
             if (extras.any { it.string("name") == "skip" && it.optBoolean("isRequired") }) filters += "skip=0"
-            val items = try { json(resource(manifestUrl, "catalog", type, id, filters.joinToString("&"))).optJSONArray("metas") }
+            val items = try { json(resource(manifestUrl, "catalog", type, id, filters.joinToString("&").takeIf { it.isNotEmpty() })).optJSONArray("metas") }
                 catch (e: Exception) { if (e is CancellationException) throw e; null }
             for (meta in items.objects()) {
                 val metaId = meta.string("id") ?: continue
@@ -131,9 +146,25 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
                 if (output.size >= 100) return@withContext output.values.toList()
             }
         }
-        if (output.isEmpty() && query.isNotBlank()) {
+        if (mediaKind == null && deepFallback && output.isEmpty() && query.isNotBlank()) {
             channels(manifestUrl, index).filter { it.name.contains(query, ignoreCase = true) }.take(100).map { it.copy(group = addonName) }
         } else output.values.toList()
+    }
+
+    /** Mobile-only episode list; keep series IDs out of the live TV library. */
+    suspend fun episodes(reference: String, manifests: List<String>): List<Channel> = withContext(Dispatchers.IO) {
+        val parts = reference.split(':', limit = 4)
+        if (parts.size != 4 || parts[0] != "addon" || decode(parts[2]) != "series") return@withContext emptyList()
+        val manifest = manifests.firstOrNull { providerKey(it) == parts[1] } ?: return@withContext emptyList()
+        val meta = json(resource(manifest,"meta","series",decode(parts[3]))).optJSONObject("meta") ?: return@withContext emptyList()
+        meta.optJSONArray("videos").objects().take(1000).mapNotNull { v ->
+            val id = v.string("id") ?: return@mapNotNull null
+            val season = v.optInt("season", -1); val episode = v.optInt("episode", -1)
+            val title = v.string("title") ?: v.string("name") ?: id
+            val label = if (season >= 0 && episode >= 0) "S$season E$episode · $title" else title
+            val key = "addon:${parts[1]}:${parts[2]}:${encode(id)}"
+            Triple(season, episode, Channel(ChannelId(key), label, key, v.string("thumbnail"), meta.string("name")))
+        }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }.toList()
     }
 
     private fun providerKey(url: String): String = java.security.MessageDigest.getInstance("SHA-256")
@@ -163,7 +194,7 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         return false
     }
 
-    suspend fun streams(reference: String, manifests: List<String>): List<PlaybackOption> = withContext(Dispatchers.IO) {
+    suspend fun streams(reference: String, manifests: List<String>, allowMetadataFallback: Boolean = true): List<PlaybackOption> = withContext(Dispatchers.IO) {
         val parts = reference.split(':', limit = 4)
         if (parts.size != 4 || parts[0] != "addon") return@withContext emptyList()
         val alternate = parts[1].startsWith("alt-")
@@ -174,7 +205,7 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         if (alternate && !supportsStream(json(base(manifest)), type, id)) return@withContext emptyList()
         val direct = try { json(resource(manifest, "stream", type, id)).optJSONArray("streams").options() }
             catch (e: Exception) { if (e is CancellationException) throw e; emptyList() }
-        if (direct.isNotEmpty() || alternate) return@withContext direct
+        if (direct.isNotEmpty() || alternate || !allowMetadataFallback) return@withContext direct
         // Some providers expose a different video ID under the item's metadata.
         val meta = json(resource(manifest, "meta", type, id)).optJSONObject("meta") ?: return@withContext emptyList()
         val videoId = meta.optJSONArray("videos").objects().firstOrNull()?.string("id")
