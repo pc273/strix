@@ -33,13 +33,24 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      - name: Test sync encryption
+        run: ./gradlew :core:data:testDebugUnitTest --tests "dev.strix.core.data.sync.SyncCryptoTest" --stacktrace
+
       - name: Assemble release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleRelease :app-mobile:assembleRelease --stacktrace
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
           name: strix-release-apk
           path: ~/.strix-build/strix/app/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload mobile APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-mobile-release-apk
+          path: ~/.strix-build/strix/app-mobile/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
