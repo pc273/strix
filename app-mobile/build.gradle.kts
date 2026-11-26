@@ -4,10 +4,11 @@ plugins {
 }
 android {
     namespace = "dev.strix.mobile"
-    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 4; versionName = "0.6.0-dev" }
+    defaultConfig { applicationId = "dev.strix.mobile"; versionCode = 5; versionName = "0.7.0-dev" }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
 }
 dependencies {
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(projects.core.model)
     implementation(projects.core.common)
     implementation(projects.core.domain)

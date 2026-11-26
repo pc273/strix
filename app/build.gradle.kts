@@ -9,8 +9,8 @@ android {
 
     defaultConfig {
         applicationId = "dev.strix"
-        versionCode = 3
-        versionName = "0.6.0-dev"
+        versionCode = 4
+        versionName = "0.7.0-dev"
     }
 
     buildTypes {
@@ -24,6 +24,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(projects.core.model)
     implementation(projects.core.domain)
     implementation(projects.core.designsystem)

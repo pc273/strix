@@ -1,0 +1,3 @@
+Ldev/strix/mobile/MobileApplication;
+Ldev/strix/mobile/MainActivity;
+HSPLdev/strix/mobile/MainActivity;->onCreate(Landroid/os/Bundle;)V
