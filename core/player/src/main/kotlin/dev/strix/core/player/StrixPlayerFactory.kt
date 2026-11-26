@@ -1,7 +1,10 @@
 package dev.strix.core.player
 
 import android.content.Context
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.MediaSource
+import dev.strix.core.model.PlaybackOption
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -35,6 +38,8 @@ interface StrixPlayerFactory {
      * TV, while still cushioning live-stream jitter.
      */
     fun createPreview(): ExoPlayer
+
+    fun mediaSource(option: PlaybackOption): MediaSource
 }
 
 @UnstableApi
@@ -51,13 +56,23 @@ class DefaultStrixPlayerFactory
         // call timeout, which would otherwise force-close the feed). The connection
         // pool/dispatcher are reused; built once and shared by every player rather than
         // rebuilt on each create().
-        private val dataSourceFactory by lazy {
-            val streamingClient =
-                okHttpClient
+        private val streamingClient by lazy {
+            okHttpClient
                     .newBuilder()
                     .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     .build()
-            OkHttpDataSource.Factory(streamingClient)
+        }
+
+        private val dataSourceFactory by lazy { OkHttpDataSource.Factory(streamingClient) }
+
+        override fun mediaSource(option: PlaybackOption): MediaSource {
+            val factory = if (option.headers.isEmpty()) dataSourceFactory else
+                OkHttpDataSource.Factory(streamingClient).setDefaultRequestProperties(option.headers)
+            val item = MediaItem.Builder().setUri(option.url)
+                .setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
+                    .setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+            option.mimeType?.let { item.setMimeType(it) }
+            return DefaultMediaSourceFactory(factory).createMediaSource(item.build())
         }
 
         override fun create(): ExoPlayer = build(bufferConfig)
@@ -73,7 +88,8 @@ class DefaultStrixPlayerFactory
                         buffer.maxBufferMs,
                         buffer.bufferForPlaybackMs,
                         buffer.bufferForPlaybackAfterRebufferMs,
-                    ).setPrioritizeTimeOverSizeThresholds(true)
+                    ).setPrioritizeTimeOverSizeThresholds(false)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
                     // second arg retainBackBufferFromKeyframe = true
                     .setBackBuffer(buffer.backBufferMs, true)
                     .build()

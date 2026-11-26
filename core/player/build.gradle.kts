@@ -12,6 +12,7 @@ android {
 // generation-guarded timeouts) so the UI never has to reason about player races.
 
 dependencies {
+    implementation(projects.core.model)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource.okhttp)

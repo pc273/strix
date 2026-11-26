@@ -43,8 +43,8 @@ data class TvBufferConfig(
          */
         val preview =
             TvBufferConfig(
-                minBufferMs = 15_000,
-                maxBufferMs = 30_000,
+                minBufferMs = 25_000,
+                maxBufferMs = 35_000,
                 bufferForPlaybackMs = 1_500,
                 bufferForPlaybackAfterRebufferMs = 8_000,
             )
