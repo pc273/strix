@@ -30,6 +30,8 @@ import dev.strix.core.data.sync.ConfigBackup
 import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.core.data.ChannelGroup
 import coil3.load
+import coil3.SingletonImageLoader
+import dev.strix.core.data.StorageStats
 import coil3.request.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -353,9 +355,34 @@ class MainActivity : ComponentActivity() {
                 status.text = "Imported ${next.size-oldNumbers.size} numbers; ${next.size} saved. Sync to TV."
             } }
             button(body,"Backup / restore configuration") { backups() }
+            button(body,"Storage management") { storage() }
             button(body,"Refresh EPG") { task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" } }
             status.text = "Changes are local until you sync."
         }
+    }
+    private fun storage() {
+        val body = screen("storage", "Storage management"); backAction = { settings() }
+        val details = TextView(this).apply { setTextColor(Color.WHITE) }; body.addView(details)
+        body.addView(TextView(this).apply { text = "Caches can be cleared without deleting your settings. SQLite may reuse freed pages instead of shrinking the database immediately."; setTextColor(Color.LTGRAY) })
+        suspend fun summary() {
+            details.text = withContext(Dispatchers.IO) {
+                val disk = SingletonImageLoader.get(this@MainActivity).diskCache
+                "Channels: ${repository.channelCount()}\nEPG entries: ${epg.cachedProgrammeCount()}\nDatabase + journal: ${StorageStats.format(StorageStats.catalogueBytes(this@MainActivity))}\nImage disk cache: ${StorageStats.format(disk?.size ?: 0L)} / ${StorageStats.format(disk?.maxSize ?: 0L)}"
+            }
+            status.text = "Storage information"
+        }
+        fun confirm(label: String, action: suspend () -> Unit) {
+            AlertDialog.Builder(this).setTitle(label).setMessage("This removes cached data only, not your configuration.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ -> task("Clearing cache…") { action(); summary() } }.show()
+        }
+        button(body,"Refresh storage info") { task("Checking storage…") { summary() } }
+        button(body,"Clear image cache") { confirm("Clear cached images?") {
+            val loader = SingletonImageLoader.get(this@MainActivity); loader.memoryCache?.clear()
+            withContext(Dispatchers.IO) { loader.diskCache?.clear() }
+        } }
+        button(body,"Clear EPG cache") { confirm("Clear cached programme guide?") { epg.clearCache() } }
+        button(body,"Backup / restore configuration") { backups() }
+        task("Checking storage…") { summary() }
     }
     private fun pairing() {
         val body = screen("pair", "Sync with Strix TV")
