@@ -1,5 +1,11 @@
 # Strix changelog
 
+## 0.7.5 — V7.5
+
+- Sign both official release APKs using a persistent repository-managed key; verify both APK signing certificates against a pinned SHA-256 fingerprint before publication.
+- Fail closed on missing or mismatched signing credentials. Local and ordinary CI builds remain debug-signed test builds.
+- Existing debug-signed installations may require a one-time configuration backup, uninstall and reinstall. Later official releases can update in place when the same key and application IDs are retained.
+
 ## 0.7.4 — V7.4
 
 - Mobile: explicit TV startup group selection and explanation of fullscreen behavior.

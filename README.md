@@ -149,3 +149,10 @@ Architectural decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 ## Downloads and version history
 
 Download Strix TV and Strix Mobile APKs from this repository's [latest release](../../releases/latest). See [all releases](../../releases) and the [changelog](CHANGELOG.md). The installed version is visible in Settings on either device. Both apps use `version.properties` for versioning.
+
+### Official APK signing
+
+Official Releases use a persistent PKCS#12 signing key configured via repository Secrets.
+Use only the APKs under Releases for normal updates; regular CI artifacts are test builds
+and may have a different signing certificate. Back up the configuration before moving
+from an old debug-signed APK. Never commit or lose the signing key.
