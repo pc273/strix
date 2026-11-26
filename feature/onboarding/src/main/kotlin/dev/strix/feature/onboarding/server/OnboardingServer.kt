@@ -27,20 +27,22 @@ class OnboardingServer(
                 Method.POST -> handlePost(httpSession)
                 else -> text(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed")
             }
-        } catch (e: Exception) {
-            text(Response.Status.INTERNAL_ERROR, "Error: ${e.message}")
+        } catch (_: Exception) {
+            text(Response.Status.INTERNAL_ERROR, "Setup failed. Retry pairing.")
         }
 
     private fun handleGet(httpSession: IHTTPSession): Response {
         val token = httpSession.parameters["t"]?.firstOrNull()
         return if (token != null && pairing.isValid(token)) {
-            newFixedLengthResponse(Response.Status.OK, MIME_HTML, formHtml)
+            secureResponse(newFixedLengthResponse(Response.Status.OK, MIME_HTML, formHtml))
         } else {
             text(Response.Status.FORBIDDEN, "Invalid or expired pairing link.")
         }
     }
 
     private fun handlePost(httpSession: IHTTPSession): Response {
+        val size = httpSession.headers["content-length"]?.toLongOrNull()
+        if (size == null || size !in 1L..MAX_FORM_BYTES) return text(Response.Status.BAD_REQUEST, "Invalid setup payload.")
         val body = HashMap<String, String>()
         httpSession.parseBody(body)
         val params = httpSession.parms
@@ -60,7 +62,7 @@ class OnboardingServer(
 
     private fun parseSource(params: Map<String, String>): StreamSourceConfig? =
         when (params["type"]) {
-            "m3u" -> params["url"]?.takeIf { it.isNotBlank() }?.let(StreamSourceConfig::M3u)
+            "m3u" -> params["url"]?.takeIf(::validUrl)?.let(StreamSourceConfig::M3u)
             "combined" -> {
                 val playlists = urls(params["playlists"], 4)
                 val addons = urls(params["addons"], 8)
@@ -76,7 +78,7 @@ class OnboardingServer(
                 val host = params["host"]?.takeIf { it.isNotBlank() }
                 val user = params["username"]?.takeIf { it.isNotBlank() }
                 val pass = params["password"]?.takeIf { it.isNotBlank() }
-                if (host != null && user != null && pass != null) {
+                if (host != null && validUrl(host) && user != null && user.length <= 1024 && pass != null && pass.length <= 1024) {
                     StreamSourceConfig.Xtream(host, user, pass)
                 } else {
                     null
@@ -87,17 +89,30 @@ class OnboardingServer(
 
     private fun urls(raw: String?, limit: Int): List<String>? {
         val values = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (values.size > limit || values.any { !it.startsWith("https://") && !it.startsWith("http://") }) return null
+        if (values.size > limit || values.any { !validUrl(it) }) return null
         return values
+    }
+
+    private fun validUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        value.length <= 8192 && value.none { it.isWhitespace() } && uri.scheme in listOf("http", "https") && uri.host != null
+    }.getOrDefault(false)
+
+    private fun secureResponse(response: Response): Response = response.apply {
+        addHeader("Cache-Control", "no-store")
+        addHeader("Referrer-Policy", "no-referrer")
+        addHeader("X-Content-Type-Options", "nosniff")
+        addHeader("X-Frame-Options", "DENY")
     }
 
     private fun text(
         status: Response.Status,
         message: String,
-    ): Response = newFixedLengthResponse(status, MIME_PLAINTEXT, message)
+    ): Response = secureResponse(newFixedLengthResponse(status, MIME_PLAINTEXT, message))
 
     private companion object {
         const val EPHEMERAL_PORT = 0
+        const val MAX_FORM_BYTES = 512L * 1024
         const val MIME_HTML = "text/html"
     }
 }
