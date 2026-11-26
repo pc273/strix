@@ -167,8 +167,15 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }.toList()
     }
 
-    private fun providerKey(url: String): String = java.security.MessageDigest.getInstance("SHA-256")
+    fun providerKey(url: String): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(url.toByteArray(Charsets.UTF_8)).take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    fun referenceProvider(reference: String, manifests: List<String>): String? {
+        val parts = reference.split(':', limit = 4)
+        if (parts.size != 4 || parts[0] != "addon") return null
+        val key = parts[1].removePrefix("alt-")
+        return manifests.getOrNull(key.toIntOrNull() ?: -1) ?: manifests.firstOrNull { providerKey(it) == key }
+    }
 
     /** Cross-addon stream sources are tried lazily and only for compatible resource declarations. */
     fun alternateReferences(reference: String, manifests: List<String>): List<String> {

@@ -54,6 +54,12 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     var hideImportedCategories: Boolean
         get() = prefs.getBoolean("hide_imported_categories", false)
         set(value) { prefs.edit().putBoolean("hide_imported_categories", value).apply() }
+    var disabledAddons: Set<String>
+        get() = prefs.getStringSet("disabled_addons", emptySet()).orEmpty().toSet()
+        set(value) { require(value.size <= 64 && value.all { it.matches(Regex("[0-9a-f]{32}")) }); prefs.edit().putStringSet("disabled_addons", value.toSet()).apply() }
+    var sourceGroups: Map<String, List<String>>
+        get() = runCatching { ChannelSources.decode(org.json.JSONObject(prefs.getString("source_groups", "{}"))) }.getOrDefault(emptyMap())
+        set(value) { prefs.edit().putString("source_groups", ChannelSources.encode(value).toString()).apply() }
     var epgUrl: String
         get() = prefs.getString("epg_url", "").orEmpty()
         set(value) { prefs.edit().putString("epg_url", value).apply() }
