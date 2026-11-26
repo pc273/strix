@@ -3,6 +3,15 @@ package dev.strix.mobile
 import android.os.Bundle
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.result.contract.ActivityResultContracts
@@ -107,40 +116,112 @@ class MainActivity : ComponentActivity() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSearch>?) = size > 32
     }
     private fun cancelTask() { operation++; job?.cancel(); job = null; busy = false }
-    private fun showChannels(list: ListView, channels: List<Channel>, move: ((String,String) -> Unit)? = null, click: (Channel) -> Unit) {
+    private val accent = Color.rgb(177, 158, 255)
+    private val surface = Color.rgb(19, 19, 23)
+    private val muted = Color.rgb(161, 161, 170)
+    private val uiPrefs by lazy { getSharedPreferences("mobile_ui", MODE_PRIVATE) }
+    private var showVod: Boolean
+        get() = uiPrefs.getBoolean("show_vod", false)
+        set(value) { uiPrefs.edit().putBoolean("show_vod", value).apply() }
+    private var homeQuery = ""
+    private fun rounded(color: Int, radius: Int = 14): GradientDrawable = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat()
+    }
+    private fun touchBackground(color: Int = surface, radius: Int = 14) = RippleDrawable(
+        ColorStateList.valueOf(0x30FFFFFF), rounded(color, radius), rounded(Color.WHITE, radius))
+    private fun styleButton(b: Button, primary: Boolean = false) = b.apply {
+        isAllCaps = false; textSize = 14f; minHeight = dp(44); minimumHeight = dp(44)
+        setTextColor(if(primary) Color.BLACK else Color.WHITE)
+        background = touchBackground(if(primary) accent else surface)
+        setPadding(dp(12),dp(8),dp(12),dp(8))
+    }
+    private fun actionRow(parent: LinearLayout) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(8) })
+    }
+    private fun smallAction(row: LinearLayout, label: String, primary: Boolean = false, action: () -> Unit): Button =
+        styleButton(Button(this), primary).apply {
+            text = label; setOnClickListener { action() }
+            row.addView(this, LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(3); marginStart = dp(3) })
+            setPadding(dp(5),dp(8),dp(5),dp(8)); textSize=13f
+        }
+    private fun hideKeyboard(view: View) {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
+        view.clearFocus()
+    }
+    private fun showChannels(list: ListView, channels: List<Channel>, move: ((String,String) -> Unit)? = null,
+        selected: Set<String>? = null, onOptions: ((Channel) -> Unit)? = null, click: (Channel) -> Unit) {
         val favourites = prefs.favourites.toHashSet()
+        val sources = prefs.sourceGroups
+        list.divider = android.graphics.drawable.ColorDrawable(0xFF202024.toInt()); list.dividerHeight = dp(1)
         list.adapter = object : BaseAdapter() {
             override fun getCount() = channels.size
             override fun getItem(position: Int) = channels[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
                 val row = recycled as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding(dp(6),dp(8),dp(6),dp(8)); minimumHeight = dp(64)
-                    addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER }, LinearLayout.LayoutParams(dp(60),dp(44)))
-                    addView(TextView(this@MainActivity).apply { textSize = 16f; setTextColor(Color.WHITE); setPadding(dp(12),0,0,0) }, LinearLayout.LayoutParams(0,-2,1f))
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4),dp(7),dp(4),dp(7)); minimumHeight = dp(76)
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    addView(TextView(this@MainActivity).apply { gravity=Gravity.CENTER; textSize=12f; setTextColor(muted) }, LinearLayout.LayoutParams(dp(34),-2))
+                    addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER; background=rounded(surface,10); setPadding(dp(5),dp(5),dp(5),dp(5)) }, LinearLayout.LayoutParams(dp(54),dp(54)))
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,dp(6),0)
+                        addView(TextView(this@MainActivity).apply { textSize=16f; setTextColor(Color.WHITE); maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+                        addView(TextView(this@MainActivity).apply { textSize=12f; setTextColor(muted); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END; setPadding(0,dp(4),0,0) })
+                    }, LinearLayout.LayoutParams(0,-2,1f))
+                    addView(TextView(this@MainActivity).apply { text="⋮"; textSize=26f; gravity=Gravity.CENTER; setTextColor(accent); isFocusable=false; contentDescription="Channel options" }, LinearLayout.LayoutParams(dp(44),dp(48)))
+                    addView(TextView(this@MainActivity).apply { text="≡"; textSize=25f; gravity=Gravity.CENTER; setTextColor(muted); isFocusable=false; contentDescription="Drag to reorder channel" }, LinearLayout.LayoutParams(dp(44),dp(48)))
                 }
                 val c = prefs.numbered(getItem(position))
-                (row.getChildAt(0) as ImageView).load(c.logoUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }) {
-                    placeholder(android.R.drawable.ic_menu_gallery); error(android.R.drawable.ic_menu_gallery); fallback(android.R.drawable.ic_menu_gallery)
-                    size(dp(60),dp(44))
+                val checked = selected?.contains(c.id.value) == true
+                row.background = touchBackground(if(checked) 0xFF241C3B.toInt() else Color.BLACK, 8)
+                (row.getChildAt(0) as TextView).apply {
+                    text = if(selected != null) if(checked) "✓" else "○" else c.remoteNumber.takeIf{it>0}?.toString().orEmpty()
+                    setTextColor(if(checked) accent else muted); contentDescription=if(selected!=null) if(checked) "Selected" else "Not selected" else null
                 }
-                (row.getChildAt(1) as TextView).text = (if (c.id.value in favourites) "★ " else "") + (if(c.remoteNumber > 0) "${c.remoteNumber} · " else "") + c.label + (c.group?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
-                if (move != null) row.setOnDragListener { _, event ->
-                    val from = event.localState as? String
-                    when (event.action) {
-                        android.view.DragEvent.ACTION_DRAG_STARTED -> from != null
-                        android.view.DragEvent.ACTION_DROP -> { if (from != null && from != c.id.value) move(from,c.id.value); true }
+                (row.getChildAt(1) as ImageView).load(c.logoUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }) {
+                    placeholder(R.drawable.ic_channel); error(R.drawable.ic_channel); fallback(R.drawable.ic_channel)
+                    size(dp(54),dp(54))
+                }
+                val text = row.getChildAt(2) as LinearLayout
+                (text.getChildAt(0) as TextView).text = c.label
+                (text.getChildAt(1) as TextView).text = listOfNotNull(
+                    "Favourite".takeIf{c.id.value in favourites},
+                    sources[c.id.value]?.size?.let{"$it sources"},
+                    c.group?.takeIf{it.isNotBlank()} ?: c.qualityLabel ?: "Live TV".takeIf{!c.streamUrl.startsWith("addon:")}
+                ).joinToString(" · ")
+                val menu = row.getChildAt(3)
+                menu.visibility=if(onOptions!=null && selected==null) View.VISIBLE else View.GONE
+                menu.setOnClickListener(if(onOptions!=null && selected==null) View.OnClickListener{onOptions(c)} else null)
+                val handle=row.getChildAt(4)
+                val canMove=move!=null && selected==null
+                handle.visibility=if(canMove) View.VISIBLE else View.GONE
+                handle.setOnTouchListener(if(canMove) View.OnTouchListener { v,event ->
+                    if(event.actionMasked==MotionEvent.ACTION_DOWN){
+                        v.parent.requestDisallowInterceptTouchEvent(true)
+                        val started=row.startDragAndDrop(android.content.ClipData.newPlainText("channel", ""),View.DragShadowBuilder(row),c.id.value,0)
+                        v.parent.requestDisallowInterceptTouchEvent(false); started
+                    } else true
+                } else null)
+                row.setOnDragListener(if(canMove && move!=null) View.OnDragListener { _,event ->
+                    val from=event.localState as? String
+                    when(event.action){
+                        android.view.DragEvent.ACTION_DRAG_STARTED -> from!=null
+                        android.view.DragEvent.ACTION_DRAG_ENTERED -> {row.alpha=.65f;true}
+                        android.view.DragEvent.ACTION_DRAG_EXITED, android.view.DragEvent.ACTION_DRAG_ENDED -> {row.alpha=1f;true}
+                        android.view.DragEvent.ACTION_DROP -> {row.alpha=1f;if(from!=null && from!=c.id.value) move(from,c.id.value);true}
                         else -> true
                     }
-                } else row.setOnDragListener(null)
+                } else null)
+                row.alpha=1f
+                row.setOnClickListener { click(c) }
+                row.setOnLongClickListener(if(onOptions!=null && selected==null) View.OnLongClickListener { onOptions(c);true } else null)
                 return row
             }
         }
         list.setOnItemClickListener { _,_,pos,_ -> click(channels[pos]) }
-        list.onItemLongClickListener = if (move == null) null else AdapterView.OnItemLongClickListener { _,view,pos,_ ->
-            view.startDragAndDrop(android.content.ClipData.newPlainText("channel", ""), View.DragShadowBuilder(view),channels[pos].id.value,0)
-        }
+        list.onItemLongClickListener=if(onOptions!=null && selected==null) AdapterView.OnItemLongClickListener{_,_,pos,_->onOptions(channels[pos]);true} else null
     }
     private suspend fun groupChannels(ids: List<String>): List<Channel> {
         val library = prefs.library.associateBy { it.id.value }
@@ -182,7 +263,7 @@ class MainActivity : ComponentActivity() {
                 }.show()
             }
         }
-        status.text = "Groups sync to TV. Hold and drag a channel onto another row to reorder; use Bulk edit to add or remove multiple channels."
+        status.text = "Groups sync to TV. Use the drag handle in a saved group to reorder, or Select to edit several channels."
     }
     private fun chooseGroups(c: Channel, returnTo: () -> Unit) {
         val groups = prefs.groups
@@ -207,32 +288,49 @@ class MainActivity : ComponentActivity() {
     }
     private fun screen(name: String, title: String, scroll: Boolean = true): LinearLayout {
         cancelTask(); release(); page = name; backAction = { home() }
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(16),dp(16),dp(16)); setBackgroundColor(Color.rgb(20,24,31)) }
+        window.statusBarColor=Color.BLACK; window.navigationBarColor=Color.BLACK
+        window.decorView.systemUiVisibility=0
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12)); setBackgroundColor(Color.BLACK); isFocusableInTouchMode=true }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(dp(16)+bars.left, dp(16)+bars.top, dp(16)+bars.right, dp(16)+bars.bottom)
+            v.setPadding(dp(16)+bars.left, dp(12)+bars.top, dp(16)+bars.right, dp(12)+bars.bottom)
             insets
         }
         ViewCompat.requestApplyInsets(root)
-        root.addView(TextView(this).apply { text = title; textSize = 24f; setTextColor(Color.WHITE) })
-        if (name != "home") root.addView(Button(this).apply { text = "Back"; setOnClickListener { goBack() } })
-        status = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 14f }
+        val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(0,0,0,dp(12)) }
+        if(name=="home") header.addView(ImageView(this).apply{setImageResource(R.drawable.ic_strix);contentDescription="Strix"},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(10)})
+        else header.addView(styleButton(Button(this)).apply{text="‹";textSize=24f;contentDescription="Back";setOnClickListener{goBack()}},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginEnd=dp(10)})
+        header.addView(TextView(this).apply { text = title; textSize = 25f; setTextColor(Color.WHITE); setTypeface(null,android.graphics.Typeface.BOLD); maxLines=2 },LinearLayout.LayoutParams(0,-2,1f))
+        if(name=="home") header.addView(styleButton(Button(this)).apply{text="Sync TV";setOnClickListener{if(!busy)pairing()}},LinearLayout.LayoutParams(-2,-2))
+        root.addView(header)
+        status = TextView(this).apply { setTextColor(muted); textSize = 13f; setPadding(0,0,0,dp(8)) }
         root.addView(status)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (scroll) root.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1,0,1f)) else root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
+        if(name in setOf("home","addons","groups","settings")) {
+            val nav=actionRow(root)
+            smallAction(nav,"Live TV",name=="home"){if(!busy || name=="addons")home()}
+            smallAction(nav,"Discover",name=="addons"){if(!busy || name=="addons")addonSearch()}
+            smallAction(nav,"Groups",name=="groups"){if(!busy || name=="addons")groups()}
+            smallAction(nav,"Settings",name=="settings"){if(!busy || name=="addons")settings()}
+        }
+        root.requestFocus()
         return body
     }
-    private fun button(parent: LinearLayout, title: String, action: () -> Unit): Button = Button(this).apply { text = title; isAllCaps = false; setOnClickListener { if (!busy) action() }; parent.addView(this, LinearLayout.LayoutParams(-1,-2)) }
+    private fun button(parent: LinearLayout, title: String, action: () -> Unit): Button = styleButton(Button(this)).apply {
+        text = title; setOnClickListener { if (!busy) action() }; parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4);bottomMargin=dp(4)})
+    }
     private fun field(parent: LinearLayout, label: String, initial: String = "", secret: Boolean = false, multi: Boolean = false): EditText {
-        parent.addView(TextView(this).apply { text = label; setTextColor(Color.LTGRAY) })
+        if(!label.startsWith("Search"))parent.addView(TextView(this).apply { text = label; setTextColor(muted); textSize=13f; setPadding(0,dp(10),0,dp(4)) })
         return EditText(this).apply {
-            setText(initial); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
-            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if (multi) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine(!multi); parent.addView(this, LinearLayout.LayoutParams(-1,-2))
+            setText(initial); setTextColor(Color.WHITE); setHintTextColor(muted); textSize=16f
+            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if (multi) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_CLASS_TEXT
+            setSingleLine(!multi); background=rounded(surface); setPadding(dp(14),dp(12),dp(14),dp(12)); hint=label
+            parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         }
     }
-    private fun toggle(parent: LinearLayout, title: String, initial: Boolean): CheckBox = CheckBox(this).apply { text = title; isChecked = initial; setTextColor(Color.WHITE); parent.addView(this) }
+    private fun toggle(parent: LinearLayout, title: String, initial: Boolean): CheckBox = CheckBox(this).apply { text = title; isChecked = initial; setTextColor(Color.WHITE); buttonTintList=ColorStateList.valueOf(accent); setPadding(0,dp(6),0,dp(6)); parent.addView(this) }
     private fun task(message: String, block: suspend () -> Unit) {
         cancelTask(); val ticket = operation; busy = true; status.text = message
         job = lifecycleScope.launch {
@@ -241,62 +339,76 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun home() {
-        val body = screen("home", "Strix Mobile", false)
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; body.addView(nav)
-        fun tab(label: String, click: () -> Unit) { nav.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { if (!busy) click() } }, LinearLayout.LayoutParams(0,-2,1f)) }
-        tab("Settings") { settings() }; tab("Sync TV") { pairing() }; tab("Addons") { addonSearch() }
-        val mediaNav=LinearLayout(this);body.addView(mediaNav)
-        mediaNav.addView(Button(this).apply{text="Movies";setOnClickListener{addonSearch("movie")}},LinearLayout.LayoutParams(0,-2,1f))
-        mediaNav.addView(Button(this).apply{text="Series";setOnClickListener{addonSearch("series")}},LinearLayout.LayoutParams(0,-2,1f))
-        val groupBar = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }; body.addView(groupBar)
+        val body = screen("home", "Strix", false)
+        val groupBar = actionRow(body)
         val choices = listOf("All channels","Favourites") + prefs.groups.map{it.name}
-        val spinner = Spinner(this); spinner.adapter = ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,choices); groupBar.addView(spinner,LinearLayout.LayoutParams(0,-2,1f))
-        groupBar.addView(Button(this).apply {text="Groups";setOnClickListener{groups()}})
-        val selected = prefs.groups.indexOfFirst { it.key == groupKey }; spinner.setSelection(if(selected>=0) selected+2 else if(favouritesOnly) 1 else 0)
-        val query = field(body, "Search channels")
+        val spinner = Spinner(this); spinner.adapter = ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,choices)
+        spinner.backgroundTintList=ColorStateList.valueOf(accent); spinner.setPadding(dp(12),dp(8),dp(12),dp(8)); groupBar.addView(spinner,LinearLayout.LayoutParams(0,dp(48),1f))
+        groupBar.addView(styleButton(Button(this)).apply {text="Groups";setOnClickListener{if(!busy)groups()}},LinearLayout.LayoutParams(-2,dp(48)).apply{marginStart=dp(8)})
+        val currentGroup = prefs.groups.indexOfFirst { it.key == groupKey }; spinner.setSelection(if(currentGroup>=0) currentGroup+2 else if(favouritesOnly) 1 else 0)
+        val query = field(body,"Search saved channels",homeQuery).apply{imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH}
+        val controls=actionRow(body)
         val list = ListView(this); body.addView(list, LinearLayout.LayoutParams(-1,0,1f))
         var displayed = emptyList<Channel>()
-        fun load() = task("Loading channels…") {
-            val q = query.text.toString().trim()
-            val chosen = prefs.groups.firstOrNull { it.key == groupKey }
-            val channels = if (chosen != null || favouritesOnly) groupChannels(chosen?.ids ?: prefs.favourites).filter { q.isBlank() || it.label.contains(q,true) }
-                else (repository.observeChannels(q.takeIf { it.isNotBlank() }).first() + prefs.library.filter { q.isBlank() || it.label.contains(q,true) }).distinctBy { it.id }
-            displayed = channels
-            val saved = chosen != null || favouritesOnly
-            val order = chosen?.ids ?: prefs.favourites
-            val move: ((String,String)->Unit)? = if(saved && q.isBlank()) { from,to ->
-                val a=order.indexOf(from); val b=order.indexOf(to)
-                if(a>=0 && b>=0) {
-                    val next=order.toMutableList();next.add(b,next.removeAt(a))
-                    if(chosen==null)prefs.favourites=next else prefs.groups=prefs.groups.map{if(it.key==chosen.key)it.copy(ids=next) else it}
-                    home()
-                }
-            } else null
-            showChannels(list,channels,move) { if (!busy) channel(it) }
-            status.text = "${channels.size} channels" + if (credentials.current() == null) " · Add a source or pull settings from TV" else ""
+        var selecting=false
+        val selected=linkedSetOf<String>()
+        lateinit var draw: () -> Unit
+        lateinit var load: () -> Unit
+        fun setOrder(from:String,to:String){
+            if(busy || selecting || query.text.isNotBlank())return
+            val chosen=prefs.groups.firstOrNull{it.key==groupKey}
+            val order=chosen?.ids ?: prefs.favourites
+            val a=order.indexOf(from);val b=order.indexOf(to)
+            if(a<0 || b<0)return
+            val next=order.toMutableList();next.add(b,next.removeAt(a))
+            if(chosen==null)prefs.favourites=next else prefs.groups=prefs.groups.map{if(it.key==chosen.key)it.copy(ids=next)else it}
+            val byId=displayed.associateBy{it.id.value};displayed=next.mapNotNull{byId[it]}
+            draw(); status.text="Order saved · sync to TV when ready"
         }
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; body.addView(controls, body.childCount-1)
-        controls.addView(Button(this).apply { text = "Search"; setOnClickListener { if (!busy) load() } },LinearLayout.LayoutParams(0,-2,1f))
-        controls.addView(Button(this).apply { text="Bulk edit"; setOnClickListener { if (!busy) bulkEdit(displayed) } }, LinearLayout.LayoutParams(0,-2,1f))
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                val key = prefs.groups.getOrNull(pos-2)?.key; val fav = pos == 1
-                if(key != groupKey || fav != favouritesOnly) { groupKey=key; favouritesOnly=fav; load() }
+        draw = {
+            controls.removeAllViews()
+            if(selecting){
+                smallAction(controls,if(selected.size==displayed.size && displayed.isNotEmpty())"Clear" else "All"){if(selected.size==displayed.size)selected.clear()else selected.addAll(displayed.map{it.id.value});draw()}
+                smallAction(controls,"Edit (${selected.size})",true){if(!busy && selected.isNotEmpty())bulkDestination(displayed.filter{it.id.value in selected})}
+                smallAction(controls,"Done"){selecting=false;selected.clear();draw()}
+            }else{
+                smallAction(controls,"Search"){hideKeyboard(query);load()}
+                smallAction(controls,"Select"){if(!busy){selecting=true;draw()}}
+            }
+            val saved=groupKey!=null || favouritesOnly
+            val move:((String,String)->Unit)?=if(saved && query.text.isBlank() && !selecting) ::setOrder else null
+            val options:((Channel)->Unit)?=if(selecting)null else {c -> if(!busy)channelOptions(c){home()}}
+            val first=list.firstVisiblePosition;val top=list.getChildAt(0)?.top ?: 0
+            showChannels(list,displayed,move,if(selecting)selected else null,options){c ->
+                if(!busy){if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);draw()}else play(c,false){home()}}
+            }
+            list.setSelectionFromTop(first,top)
+            if(selecting)status.text="${selected.size} selected · tap rows to select"
+        }
+        load = {
+            selecting=false;selected.clear();homeQuery=query.text.toString().trim()
+            task("Loading channels…") {
+                val q=homeQuery;val chosen=prefs.groups.firstOrNull{it.key==groupKey}
+                displayed=if(chosen!=null || favouritesOnly)groupChannels(chosen?.ids ?: prefs.favourites).filter{q.isBlank() || it.label.contains(q,true)}
+                    else (repository.observeChannels(q.takeIf{it.isNotBlank()}).first()+prefs.library.filter{q.isBlank() || it.label.contains(q,true)}).distinctBy{it.id}
+                draw()
+                status.text=if(credentials.current()==null)"No sources yet · add a playlist in Settings or Sync TV" else if(displayed.isEmpty())"No channels here · use Discover or select All channels" else "${displayed.size} channels"+if((chosen!=null || favouritesOnly)&&q.isBlank())" · drag ≡ to reorder" else ""
+            }
+        }
+        query.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){hideKeyboard(query);load();true}else false}
+        query.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){homeQuery=s?.toString().orEmpty()}
+            override fun afterTextChanged(s:Editable?)=Unit
+        })
+        spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,pos:Int,id:Long){
+                val key=prefs.groups.getOrNull(pos-2)?.key;val fav=pos==1
+                if(key!=groupKey || fav!=favouritesOnly){groupKey=key;favouritesOnly=fav;load()}
             }
         }
         load()
-    }
-    private fun bulkEdit(channels: List<Channel>) {
-        if(channels.isEmpty()){status.text="No channels to edit";return}
-        val rows=channels.distinctBy{it.id}.take(1000)
-        val picked=BooleanArray(rows.size)
-        val dialog=AlertDialog.Builder(this).setTitle("Select channels (${rows.size})")
-            .setMultiChoiceItems(rows.map{it.label}.toTypedArray(),picked){_,i,checked->picked[i]=checked}
-            .setNeutralButton("Select all",null).setNegativeButton("Cancel",null).setPositiveButton("Continue"){_,_->
-                val selected=rows.filterIndexed{i,_->picked[i]};if(selected.isNotEmpty())bulkDestination(selected)
-            }.create()
-        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{picked.fill(true);rows.indices.forEach{dialog.listView.setItemChecked(it,true)}}};dialog.show()
     }
     private fun bulkDestination(channels: List<Channel>) {
         val groups=prefs.groups
@@ -308,8 +420,13 @@ class MainActivity : ComponentActivity() {
                 val old=if(key==null)prefs.favourites else groups.first{it.key==key}.ids
                 val next=if(action==0)(old+ids).distinct() else old.filterNot{it in ids}
                 val success=runCatching{
-                    if(key==null){require(next.size<=5000);prefs.favourites=next}
-                    else prefs.groups=groups.map{if(it.key==key)it.copy(ids=next)else it}
+                    val updatedGroups=groups.map{if(it.key==key)it.copy(ids=next)else it}
+                    if(key==null)require(next.size<=5000) else dev.strix.core.data.ChannelGroupRules.validate(updatedGroups)
+                    if(action==0){
+                        val library=(prefs.library+channels.filter{it.id.value.startsWith("addon:")}).distinctBy{it.id}
+                        require(library.size<=500);prefs.library=library
+                    }
+                    if(key==null)prefs.favourites=next else prefs.groups=updatedGroups
                 }.isSuccess
                 if(success)home() else status.text="Group capacity reached; nothing changed"
             }.show()
@@ -347,6 +464,7 @@ class MainActivity : ComponentActivity() {
                 status.text = "Saved. Use Sync TV to send settings."
             } }
             button(body,"Manage addons") { manageAddons() }
+            toggle(body,"Show Movies and Series in Discover (phone only)",showVod).setOnCheckedChangeListener{_,checked->showVod=checked}
             toggle(body,"Prefer last working source on this device",prefs.preferLastWorking).setOnCheckedChangeListener{_,checked->prefs.preferLastWorking=checked}
             button(body,"Import existing playlist channel numbers") { task("Importing existing numbers…") {
                 val oldNumbers = prefs.channelNumbers
@@ -400,13 +518,44 @@ class MainActivity : ComponentActivity() {
         status.text = "Same Wi-Fi. Photograph the TV QR or paste the full link from Lens. Do not share the link."
     }
     private fun addonSearch(kind: String? = null, initialQuery: String = "", repeatSearch: Boolean = false, deepSearch: Boolean = false) {
-        val body = screen("addons", if(kind==null) "Live TV addon search" else if(kind=="movie") "Movies" else "TV series",false)
+        val body = screen("addons", "Discover",false)
+        if(showVod){
+            val tabs=actionRow(body)
+            smallAction(tabs,"Live TV",kind==null){addonSearch()}
+            smallAction(tabs,"Movies",kind=="movie"){addonSearch("movie")}
+            smallAction(tabs,"Series",kind=="series"){addonSearch("series")}
+        }
         val q = field(body,if(kind==null) "Channel name" else "Title (blank to browse)",initialQuery).apply { inputType=InputType.TYPE_CLASS_TEXT; imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH }
         val list = ListView(this)
+        val selectionBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        val selected=linkedSetOf<String>()
+        var selecting=false
+        var displayed=emptyList<Channel>()
+        var lastQuery=initialQuery
+        var lastDeep=deepSearch
+        fun drawResults(){
+            selectionBar.removeAllViews()
+            val back={addonSearch(kind,lastQuery,true,lastDeep)}
+            if(kind==null){
+                if(selecting){
+                    smallAction(selectionBar,if(selected.size==displayed.size && displayed.isNotEmpty())"Clear" else "All"){if(selected.size==displayed.size)selected.clear()else selected.addAll(displayed.map{it.id.value});drawResults()}
+                    smallAction(selectionBar,"Edit (${selected.size})",true){if(selected.isNotEmpty())bulkDestination(displayed.filter{it.id.value in selected})}
+                    smallAction(selectionBar,"Done"){selecting=false;selected.clear();drawResults()}
+                }else smallAction(selectionBar,"Select channels"){if(displayed.isNotEmpty()){cancelTask();selecting=true;drawResults()}}
+            }
+            val options:((Channel)->Unit)?=if(kind==null && !selecting){c->cancelTask();channelOptions(c,back)}else null
+            val first=list.firstVisiblePosition; val top=list.getChildAt(0)?.top ?: 0
+            showChannels(list,displayed,selected=if(selecting)selected else null,onOptions=options){c->
+                if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);drawResults()}
+                else{cancelTask();if(kind=="series")episodes(c,back)else if(kind=="movie")play(c,true,back)else play(c,false,back)}
+            }
+            list.setSelectionFromTop(first,top)
+            if(selecting)status.text="${selected.size} selected · tap rows to select"
+        }
         fun search(deep: Boolean) {
             val query = q.text.toString().trim()
             if(query.isBlank() && kind==null) { status.text="Enter a channel name"; return }
-            list.adapter = null
+            selecting=false;selected.clear();displayed=emptyList();lastQuery=query;lastDeep=deep;drawResults()
             task("Searching…") {
                 val source = credentials.current() as? StreamSourceConfig.Combined
                 val urls = source?.addonUrls.orEmpty().filter { ChannelSources.enabled(it,prefs.disabledAddons,addons) }
@@ -425,17 +574,19 @@ class MainActivity : ComponentActivity() {
                         ensureActive()
                         if(result.isNotEmpty()) searchCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime(),result)
                         result.forEach { found[it.id]=it }; done++
-                        showChannels(list,found.values.toList()) { cancelTask(); val back = { addonSearch(kind,query,true,deep) }; if(kind=="series") episodes(it,back) else if(kind=="movie") play(it,true,back) else channel(it,back) }
+                        displayed=found.values.toList();drawResults()
                         status.text="${found.size} results · $done/${urls.size} addons" + if(done==urls.size && found.isEmpty() && !deep && kind==null) " · Try deep search" else ""
                     } }
                 }
             }
         }
         val actions=LinearLayout(this); body.addView(actions)
-        fun action(label:String,click:()->Unit){ actions.addView(Button(this).apply{text=label;setOnClickListener{click()}},LinearLayout.LayoutParams(0,-2,1f)) }
+        fun action(label:String,click:()->Unit){ smallAction(actions,label){hideKeyboard(q);click()} }
         action(if(kind==null) "Search" else "Browse / search"){search(false)}; if(kind==null) action("Deep search"){search(true)}; action("Cancel"){cancelTask();status.text="Search cancelled"}
         q.setOnEditorActionListener { _,actionId,_ -> if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){search(false);true}else false }
+        if(kind==null)body.addView(selectionBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
+        drawResults()
         if(repeatSearch) search(deepSearch)
     }
     private fun episodes(c: Channel, returnTo: () -> Unit) {
@@ -513,9 +664,49 @@ class MainActivity : ComponentActivity() {
             status.text="Top source is tried first. Search for another channel and use Merge to add it."
         }
     }
+    private fun channelOptions(c:Channel, returnTo:()->Unit){
+        val body=screen("channelOptions",c.label,false);backAction=returnTo
+        val controls=actionRow(body)
+        smallAction(controls,"Play",true){play(c,false,returnTo)}
+        smallAction(controls,"Edit channel"){channel(c,returnTo)}
+        smallAction(controls,"Priorities"){sourceEditor(c){channelOptions(c,returnTo)}}
+        body.addView(TextView(this).apply{text="Available streams";textSize=18f;setTextColor(Color.WHITE);setPadding(0,dp(12),0,dp(8))})
+        val list=ListView(this);body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
+        val cancel=styleButton(Button(this)).apply{text="Cancel search";setOnClickListener{cancelTask();status.text="Search stopped · choose a result or go back"}}
+        body.addView(cancel,LinearLayout.LayoutParams(-1,-2))
+        task("Finding playable streams…"){
+            val urls=(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty()
+            val refs=prefs.prioritise(c,ChannelSources.references(c,prefs.sourceGroups,prefs.library,repository,urls,prefs.disabledAddons,addons)).take(16)
+            val found=linkedMapOf<Pair<String,Map<String,String>>,PlaybackOption>()
+            for((index,ref) in refs.withIndex()){
+                val options=try{if(ref.startsWith("addon:"))addons.streams(ref,urls)else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))}
+                    catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+                currentCoroutineContext().ensureActive()
+                options.take(12).forEach{if(found.size<120)found.putIfAbsent(it.url to it.headers,it)}
+                val visible=found.values.toList()
+                list.adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_list_item_1,visible.mapIndexed{i,o->o.title?.takeIf{it.isNotBlank()} ?: "Stream ${i+1}"})
+                list.setOnItemClickListener{_,_,position,_->cancelTask();playSelected(c,visible[position]){channelOptions(c,returnTo)}}
+                status.text="${visible.size} streams · ${index+1}/${refs.size} sources checked"
+            }
+            cancel.visibility=View.GONE
+            status.text=if(found.isEmpty())"No compatible streams found" else "${found.size} streams · select to play"
+        }
+    }
+    private fun playSelected(c:Channel, option:PlaybackOption, returnTo:()->Unit){
+        val body=screen("player",c.label,false);backAction=returnTo
+        val view=PlayerView(this);body.addView(view,LinearLayout.LayoutParams(-1,0,1f))
+        val p=factory.createPreview();player=p;view.player=p
+        p.addListener(object:Player.Listener{
+            override fun onPlayerError(error:PlaybackException){if(player===p)status.text="Playback failed · go back to choose another stream"}
+            override fun onRenderedFirstFrame(){if(player===p)status.text="Playing selected stream"}
+        })
+        try{p.setMediaSource(factory.mediaSource(option));p.prepare();p.play();status.text="Connecting…"}
+        catch(_:Exception){status.text="Unable to open selected stream"}
+    }
     private fun channel(c: Channel, returnTo: () -> Unit = { home() }) {
         val body = screen("channel",c.label); backAction=returnTo
         button(body,"Play") { play(c,false){channel(c,returnTo)} }
+        button(body,"Available streams") { channelOptions(c){channel(c,returnTo)} }
         button(body,"Remote number: ${prefs.numbered(c).remoteNumber.takeIf { it > 0 } ?: "Unassigned"}") { editNumber(c, returnTo) }
         button(body,"Merge as source into another channel") { mergeInto(c){channel(c,returnTo)} }
         button(body,"Manage playback sources") { sourceEditor(c){channel(c,returnTo)} }
