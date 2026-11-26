@@ -22,7 +22,7 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
         set(value) { prefs.edit().putString("last_id", value).apply() }
     var favourites: List<String>
         get() = prefs.getString("favourites", "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
-        set(value) { prefs.edit().putString("favourites", value.distinct().joinToString("\n")).apply() }
+        set(value) { val ids = value.distinct(); require(ids.size <= 5000 && ids.all { it.isNotBlank() && it.length <= 4096 && !it.contains('\n') }); prefs.edit().putString("favourites", ids.joinToString("\n")).apply() }
     var autoStream: Boolean
         get() = prefs.getBoolean("auto_stream", true)
         set(value) { prefs.edit().putBoolean("auto_stream", value).apply() }
@@ -38,7 +38,8 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
         }.getOrDefault(emptyList())
         set(value) {
             val a = org.json.JSONArray()
-            value.distinctBy { it.id }.forEach { c -> a.put(org.json.JSONObject().put("id", c.id.value).put("name", c.name).put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
+            val channels = value.distinctBy { it.id }; require(channels.size <= 500)
+            channels.forEach { c -> a.put(org.json.JSONObject().put("id", c.id.value).put("name", c.name).put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
             prefs.edit().putString("library", a.toString()).apply()
         }
     var groups: List<ChannelGroup>
@@ -60,6 +61,49 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     var sourceGroups: Map<String, List<String>>
         get() = runCatching { ChannelSources.decode(org.json.JSONObject(prefs.getString("source_groups", "{}"))) }.getOrDefault(emptyMap())
         set(value) { prefs.edit().putString("source_groups", ChannelSources.encode(value).toString()).apply() }
+    private data class NumberIndex(val byKey: Map<String,Int>, val byNumber: Map<Int,String>)
+    @Volatile private var numberCache: NumberIndex? = null
+    private fun numberIndex(): NumberIndex = numberCache ?: synchronized(this) {
+        numberCache ?: run {
+            val values = runCatching { ChannelNumbers.decode(org.json.JSONObject(prefs.getString("channel_numbers_v6", "{}"))) }.getOrDefault(emptyMap())
+            NumberIndex(values, values.entries.associate { it.value to it.key }).also { numberCache = it }
+        }
+    }
+    var channelNumbers: Map<String,Int>
+        get() = numberIndex().byKey
+        @Synchronized set(value) {
+            val encoded = ChannelNumbers.encode(value)
+            val copy = value.toMap()
+            prefs.edit().putString("channel_numbers_v6", encoded.toString()).apply()
+            numberCache = NumberIndex(copy, copy.entries.associate { it.value to it.key })
+        }
+    fun keyForNumber(number: Int): String? = numberIndex().byNumber[number]
+    fun numbered(c: dev.strix.core.model.Channel): dev.strix.core.model.Channel {
+        val index = numberIndex(); if (index.byKey.isEmpty()) return if(c.customRemoteNumber==null)c else c.copy(customRemoteNumber=null)
+        val key = ChannelNumbers.key(c)
+        val number = index.byKey[key] ?: if (index.byNumber.containsKey(c.playlistRemoteNumber)) 0 else null
+        if (number == c.customRemoteNumber) return c
+        return c.copy(customRemoteNumber = number)
+    }
+    var preferLastWorking: Boolean
+        get() = prefs.getBoolean("prefer_last_working", true)
+        set(value) { prefs.edit().putBoolean("prefer_last_working",value).apply() }
+    private val working = context.getSharedPreferences("last_working_v6", Context.MODE_PRIVATE)
+    private fun digest(value: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    fun prioritise(c: dev.strix.core.model.Channel, refs: List<String>): List<String> {
+        if (!preferLastWorking || refs.size < 2) return refs
+        val last = working.getString(digest(ChannelNumbers.key(c)), null) ?: return refs
+        val ref = refs.firstOrNull { digest(it) == last } ?: return refs
+        return listOf(ref) + refs.filterNot { it == ref }
+    }
+    fun remember(c: dev.strix.core.model.Channel, ref: String) {
+        if (!preferLastWorking) return
+        val key = digest(ChannelNumbers.key(c)); val value = digest(ref)
+        if (working.getString(key,null) == value) return
+        val editor = working.edit()
+        if (working.all.size >= 500 && !working.contains(key)) editor.clear()
+        editor.putString(key,value).apply()
+    }
     var epgUrl: String
         get() = prefs.getString("epg_url", "").orEmpty()
         set(value) { prefs.edit().putString("epg_url", value).apply() }

@@ -58,6 +58,7 @@ class ChannelRepositoryImpl
         private val iptvOrgClient: IptvOrgClient,
         private val addonClient: AddonClient,
         private val dispatchers: DispatcherProvider,
+        private val preferences: TvPreferences,
     ) : ChannelRepository,
         ChannelPagingRepository {
         private val parser = M3uParser()
@@ -89,29 +90,48 @@ class ChannelRepositoryImpl
         override fun observeChannels(query: String?): Flow<List<Channel>> {
             val match = query?.takeUnless { it.isBlank() }?.let(FtsQuery::prefixMatch)
             val rows = if (match == null) dao.observeAll() else dao.searchObserve(match)
-            return rows.map { list -> list.map { it.toDomain() } }
+            return rows.map { list -> list.map { preferences.numbered(it.toDomain()) } }
         }
 
         override suspend fun channelById(id: ChannelId): Channel? =
             withContext(dispatchers.io) {
-                dao.findByChannelId(id.value)?.toDomain()
+                val exact = dao.findByChannelId(id.value)?.toDomain()
+                val fallback = if (exact == null && id.value.startsWith("m3u:") && id.value.substringAfterLast(':').matches(Regex("[0-9a-f]{24}"))) {
+                    val parts = id.value.substringBeforeLast(':').split(':', limit = 3)
+                    if (parts.size == 3 && !parts[2].contains("://")) dao.findPrimaryByEpg("m3u:${parts[1]}:", parts[2]).singleOrNull()?.toDomain() else null
+                } else null
+                (exact ?: fallback)?.let(preferences::numbered)
             }
 
         override suspend fun channelByNumber(number: Int): Channel? =
             withContext(dispatchers.io) {
-                dao.findByNumber(number)?.toDomain()
+                val key = preferences.keyForNumber(number)
+                if (key != null) {
+                    val found = if (key.startsWith("i:")) {
+                        val id = key.removePrefix("i:")
+                        preferences.library.firstOrNull { it.id.value == id } ?: dao.findByChannelId(id)?.toDomain()
+                    } else {
+                        val parts = key.split(':', limit = 4)
+                        if (parts.size != 4) null else {
+                            val prefix = "m3u:${parts[1]}:"
+                            val candidates = if (parts[2] == "e") dao.findPrimaryByEpg(prefix, parts[3]) else dao.findPrimaryByName(prefix, parts[3])
+                            candidates.singleOrNull()?.toDomain()
+                        }
+                    }
+                    found?.let(preferences::numbered)
+                } else dao.findByNumber(number)?.toDomain()?.let(preferences::numbered)?.takeIf { it.remoteNumber == number }
             }
 
         override suspend fun channelCount(): Int = withContext(dispatchers.io) { dao.count() }
 
         override suspend fun nextChannel(id: ChannelId): Channel? =
             withContext(dispatchers.io) {
-                dao.findNext(id.value)?.toDomain()
+                dao.findNext(id.value)?.toDomain()?.let(preferences::numbered)
             }
 
         override suspend fun previousChannel(id: ChannelId): Channel? =
             withContext(dispatchers.io) {
-                dao.findPrevious(id.value)?.toDomain()
+                dao.findPrevious(id.value)?.toDomain()?.let(preferences::numbered)
             }
 
         override suspend fun variants(id: ChannelId): List<Channel> =
@@ -147,7 +167,7 @@ class ChannelRepositoryImpl
                         else -> ChannelCatalogPagingSource(dao, database)
                     }
                 },
-            ).flow.map { pagingData -> pagingData.map { it.toDomain() } }
+            ).flow.map { pagingData -> pagingData.map { preferences.numbered(it.toDomain()) } }
         }
 
         override suspend fun positionInCategory(
@@ -155,8 +175,8 @@ class ChannelRepositoryImpl
             id: ChannelId,
         ): Int = withContext(dispatchers.io) { dao.positionInCategory(category, id.value) }
 
-        override suspend fun firstChannel(): Channel? = withContext(dispatchers.io) { dao.firstNumbered()?.toDomain() }
-        override suspend fun lastChannel(): Channel? = withContext(dispatchers.io) { dao.lastNumbered()?.toDomain() }
+        override suspend fun firstChannel(): Channel? = withContext(dispatchers.io) { dao.firstNumbered()?.toDomain()?.let(preferences::numbered) }
+        override suspend fun lastChannel(): Channel? = withContext(dispatchers.io) { dao.lastNumbered()?.toDomain()?.let(preferences::numbered) }
 
         override fun categories(): Flow<List<String>> = dao.observeCategories()
 

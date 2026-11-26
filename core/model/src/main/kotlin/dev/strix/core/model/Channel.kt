@@ -34,10 +34,12 @@ data class Channel(
     val displayName: String = "",
     /** Canonical category label resolved at import (iptv-org / classifier), or empty. */
     val category: String = "",
+    val customRemoteNumber: Int? = null,
 ) {
     /** The label to render in lists: [displayName] when present, otherwise [name]. */
     val label: String get() = displayName.ifBlank { name }
 
     /** Remote number is separate from the dense paging index for combined sources. */
-    val remoteNumber: Int get() = if (id.value.startsWith("m3u:") || id.value.startsWith("addon:")) number ?: channelNumber else channelNumber
+    val remoteNumber: Int get() = customRemoteNumber ?: playlistRemoteNumber
+    val playlistRemoteNumber: Int get() = if (id.value.startsWith("m3u:") || id.value.startsWith("addon:")) number ?: channelNumber else channelNumber
 }

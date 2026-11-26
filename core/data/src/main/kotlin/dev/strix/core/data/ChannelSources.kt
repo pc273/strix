@@ -31,7 +31,11 @@ object ChannelSources {
 
     suspend fun references(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,
         repo: ChannelRepository, urls: List<String>, disabled: Set<String>, client: AddonClient): List<String> {
-        val ids = groups[channel.id.value] ?: listOf(channel.id.value)
+        val anchor = channel.id.value
+        // Recover an old combined-playlist anchor when only its stream URL hash changed.
+        val stablePrefix = if (anchor.startsWith("m3u:") && !channel.epgChannelId.isNullOrBlank()) anchor.substringBeforeLast(':') else null
+        val previous = if (stablePrefix == null) null else groups.keys.singleOrNull { it.startsWith("$stablePrefix:") && it.substringAfterLast(':').matches(Regex("[0-9a-f]{24}")) }
+        val ids = groups[anchor] ?: previous?.let { groups[it] } ?: listOf(anchor)
         val explicit = mutableListOf<String>(); val alternatives = mutableListOf<String>()
         for (id in ids) {
             val c = if (id == channel.id.value) channel else library.firstOrNull { it.id.value == id } ?: repo.channelById(ChannelId(id)) ?: continue

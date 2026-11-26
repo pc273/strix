@@ -112,6 +112,12 @@ interface ChannelDao {
         "(channelId NOT LIKE 'm3u:%' AND channelId NOT LIKE 'addon:%' AND channelNumber = :number)) LIMIT 1")
     suspend fun findByNumber(number: Int): ChannelEntity?
 
+    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND substr(channelId,1,length(:prefix)) = :prefix AND epgChannelId = :id LIMIT 2")
+    suspend fun findPrimaryByEpg(prefix: String, id: String): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND substr(channelId,1,length(:prefix)) = :prefix AND (epgChannelId IS NULL OR epgChannelId = '') AND name = :name LIMIT 2")
+    suspend fun findPrimaryByName(prefix: String, name: String): List<ChannelEntity>
+
     /**
      * 0-based position of [channelId] within its category's list (the same order
      * [pagingSourceByCategory] uses), to anchor the paged list when zapping to a
