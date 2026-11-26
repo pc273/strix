@@ -1,0 +1,128 @@
+name: Release signed APKs
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: strix-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test sync and channel rules
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:data:testDebugUnitTest --tests 'dev.strix.core.data.sync.SyncCryptoTest' --tests 'dev.strix.core.data.ChannelGroupRulesTest' --tests 'dev.strix.core.data.ChannelSourcesTest' --tests 'dev.strix.core.data.AddonFallbackGroupsTest' --tests 'dev.strix.core.data.SmartSourceMatchesTest' --tests 'dev.strix.core.data.ChannelNumbersTest' --tests 'dev.strix.core.data.sync.ConfigBackupTest' --tests 'dev.strix.core.data.GuideByteLimitTest' --stacktrace
+      - name: Build permanently signed release APKs
+        shell: bash
+        env:
+          STRIX_KEYSTORE_BASE64: ${{ secrets.STRIX_KEYSTORE_BASE64 }}
+          STRIX_KEYSTORE_PASSWORD: ${{ secrets.STRIX_KEYSTORE_PASSWORD }}
+          STRIX_CERT_SHA256: ${{ vars.STRIX_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$STRIX_KEYSTORE_BASE64" || -z "$STRIX_KEYSTORE_PASSWORD" || ! "$STRIX_CERT_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            echo '::error::Configure STRIX_KEYSTORE_BASE64, STRIX_KEYSTORE_PASSWORD and STRIX_CERT_SHA256 before building official APKs.'
+            exit 1
+          fi
+          umask 077
+          export STRIX_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/strix-signing.XXXXXXXX")"
+          trap 'rm -f "$STRIX_KEYSTORE_PATH"' EXIT
+          printf '%s' "$STRIX_KEYSTORE_BASE64" | base64 --decode > "$STRIX_KEYSTORE_PATH"
+          unset STRIX_KEYSTORE_BASE64 STRIX_CERT_SHA256
+          export STRIX_SIGNING_REQUIRED=true
+          # Do not retain signing configuration or credentials in a Gradle configuration cache.
+          ./gradlew :app:assembleRelease :app-mobile:assembleRelease --no-daemon --no-configuration-cache --stacktrace
+      - name: Verify APK signing certificates
+        shell: bash
+        env:
+          STRIX_CERT_SHA256: ${{ vars.STRIX_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          APKSIGNER=$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$APKSIGNER"
+          EXPECTED=${STRIX_CERT_SHA256,,}
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          shopt -s nullglob
+          for module in app app-mobile; do
+            apks=("$HOME"/.strix-build/strix/"$module"/outputs/apk/release/*.apk)
+            [[ ${#apks[@]} -eq 1 ]]
+            result=$("$APKSIGNER" verify --print-certs "${apks[0]}")
+            actual=$(printf '%s\n' "$result" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            count=$(printf '%s\n' "$result" | grep -cE '^Signer #[0-9]+ certificate SHA-256 digest: ')
+            if [[ "$count" != 1 || "${actual,,}" != "$EXPECTED" ]]; then
+              echo "::error::Signing certificate mismatch for $module. Refusing to publish."
+              exit 1
+            fi
+            echo "$module: signature verified ($actual)"
+          done
+      - name: Verify packaged baseline profiles
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          from zipfile import ZipFile
+          for module in ("app", "app-mobile"):
+              files = list((Path.home()/".strix-build/strix"/module/"outputs/apk/release").glob("*.apk"))
+              assert files, f"No APK for {module}"
+              for apk in files:
+                  with ZipFile(apk) as z:
+                      p = "assets/dexopt/baseline.prof"
+                      assert p in z.namelist() and z.getinfo(p).file_size > 0, f"Missing profile: {apk}"
+                      print(f"{module}: packaged baseline profile ({z.getinfo(p).file_size} bytes)")
+          PYCODE
+      - name: Upload TV APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-tv-release-apk
+          path: ~/.strix-build/strix/app/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload mobile APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-mobile-release-apk
+          path: ~/.strix-build/strix/app-mobile/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish verified APKs to GitHub Releases
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^versionName=//p' version.properties)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$VERSION"
+          SHA=$(git rev-parse HEAD)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Bump version.properties before publishing a new build."
+            exit 0
+          fi
+          # Never attach a new build to a stale tag.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG exists without a release; review it before publishing."
+            exit 1
+          fi
+          shopt -s nullglob
+          tv=("$HOME"/.strix-build/strix/app/outputs/apk/release/*.apk)
+          mobile=("$HOME"/.strix-build/strix/app-mobile/outputs/apk/release/*.apk)
+          [[ ${#tv[@]} -eq 1 && ${#mobile[@]} -eq 1 ]]
+          mkdir -p release-assets
+          cp "${tv[0]}" "release-assets/Strix-TV-$VERSION.apk"
+          cp "${mobile[0]}" "release-assets/Strix-Mobile-$VERSION.apk"
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+          awk -v v="$VERSION" '/^## / { if (printing) exit; if (index($0,"## " v " ")==1) printing=1 } printing { print }' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+          gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Strix $VERSION" --notes-file release-notes.md --latest
