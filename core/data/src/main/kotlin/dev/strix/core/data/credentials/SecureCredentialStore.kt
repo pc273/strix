@@ -51,7 +51,7 @@ class SecureCredentialStore
         override suspend fun receive(source: StreamSourceConfig): StrixResult<Unit> =
             withContext(Dispatchers.IO) {
                 try {
-                    prefs
+                    val committed = prefs
                         .edit()
                         .apply {
                             when (source) {
@@ -74,6 +74,7 @@ class SecureCredentialStore
                                 }
                             }
                         }.commit()
+                    check(committed) { "Credential storage write failed" }
                     Unit.asSuccess()
                 } catch (e: Exception) {
                     StrixError.Unknown("Failed to store credentials", e).asFailure()
