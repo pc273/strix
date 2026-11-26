@@ -145,3 +145,7 @@ Architectural decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 ## License
 
 [Apache License 2.0](LICENSE).
+
+## Downloads and version history
+
+Download Strix TV and Strix Mobile APKs from this repository's [latest release](../../releases/latest). See [all releases](../../releases) and the [changelog](CHANGELOG.md). The installed version is visible in Settings on either device. Both apps use `version.properties` for versioning.
