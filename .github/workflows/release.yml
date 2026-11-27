@@ -1,6 +1,11 @@
 name: Release signed APKs
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - reconstructed
+    paths:
+      - "version.properties"
 permissions:
   contents: write
 concurrency:
