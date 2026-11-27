@@ -5,6 +5,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class HomeListVisibility(val allChannels: Boolean = true, val favourites: Boolean = true)
+
 @Singleton
 class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     private val prefs = context.getSharedPreferences("tv_preferences", Context.MODE_PRIVATE)
@@ -61,6 +63,15 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     var hideImportedCategories: Boolean
         get() = prefs.getBoolean("hide_imported_categories", false)
         set(value) { prefs.edit().putBoolean("hide_imported_categories", value).apply() }
+    var homeListVisibility: HomeListVisibility
+        get() = HomeListVisibility(
+            allChannels = prefs.getBoolean("show_all_channels", true),
+            favourites = prefs.getBoolean("show_favourites", true),
+        )
+        set(value) {
+            prefs.edit().putBoolean("show_all_channels", value.allChannels)
+                .putBoolean("show_favourites", value.favourites).apply()
+        }
     var disabledAddons: Set<String>
         get() = prefs.getStringSet("disabled_addons", emptySet()).orEmpty().toSet()
         set(value) { require(value.size <= 64 && value.all { it.matches(Regex("[0-9a-f]{32}")) }); prefs.edit().putStringSet("disabled_addons", value.toSet()).apply() }

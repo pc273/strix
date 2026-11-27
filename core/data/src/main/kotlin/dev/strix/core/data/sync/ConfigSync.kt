@@ -29,6 +29,7 @@ class ConfigSync @Inject constructor(
 ) {
     private val lock = Mutex()
     suspend fun snapshot(): JSONObject = withContext(Dispatchers.IO) {
+        val homeLists = prefs.homeListVisibility
         JSONObject().put("version", 1).put("source", sourceJson(requireNotNull(store.current()) { "Configure a source first" }))
             .put("favourites", JSONArray(prefs.favourites)).put("library", JSONArray().apply {
                 prefs.library.forEach { c -> put(JSONObject().put("id", c.id.value).put("name", c.name)
@@ -36,6 +37,7 @@ class ConfigSync @Inject constructor(
             }).put("epg", prefs.epgUrl).put("startupFullscreen", prefs.startupFullscreen)
             .put("startFavourites", prefs.startFavourites).put("cycle", prefs.cycle)
             .put("hideImportedCategories", prefs.hideImportedCategories).put("groups", ChannelGroups.encode(prefs.groups)).put("startupGroup", prefs.startupGroup.orEmpty())
+            .put("showAllChannels", homeLists.allChannels).put("showFavourites", homeLists.favourites)
             .put("sourceGroups", ChannelSources.encode(prefs.sourceGroups)).put("disabledAddons", JSONArray(prefs.disabledAddons.toList()))
             .put("channelNumbers", ChannelNumbers.encode(prefs.channelNumbers)).put("autoStream", prefs.autoStream).put("startupChannel", prefs.lastId.orEmpty())
     }
@@ -59,6 +61,7 @@ class ConfigSync @Inject constructor(
         require(last == null || (last.length <= 4096 && !last.contains('\n')))
         // V3 peers do not send these fields; preserve local V4 groups in that case.
         val hideImported = snapshot.optBoolean("hideImportedCategories", prefs.hideImportedCategories)
+        val homeLists = prefs.homeListVisibility
         val groups = snapshot.optJSONArray("groups")?.let(ChannelGroups::decode) ?: prefs.groups
         val startupGroup = if (snapshot.has("startupGroup")) snapshot.getString("startupGroup").takeIf { it.isNotBlank() } else prefs.startupGroup
         val validStartupGroup = startupGroup?.takeIf { key -> groups.any { it.key == key } }
@@ -75,6 +78,10 @@ class ConfigSync @Inject constructor(
         prefs.library = library; prefs.favourites = favourites; prefs.epgUrl = epg
         prefs.startupFullscreen = full; prefs.startFavourites = fav; prefs.cycle = cycle
         prefs.autoStream = auto; prefs.lastId = last; prefs.groups = groups; prefs.startupGroup = validStartupGroup; prefs.hideImportedCategories = hideImported; prefs.sourceGroups = sourceGroups; prefs.disabledAddons = disabled; prefs.channelNumbers = numbers
+        prefs.homeListVisibility = homeLists.copy(
+            allChannels = snapshot.optBoolean("showAllChannels", homeLists.allChannels),
+            favourites = snapshot.optBoolean("showFavourites", homeLists.favourites),
+        )
     } }
     suspend fun saveSource(source: StreamSourceConfig) {
         if (repository.refreshFrom(source) !is StrixResult.Success) throw SyncFailure("Playlist import failed. Check source availability and retry.")
