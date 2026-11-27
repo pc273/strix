@@ -4,6 +4,7 @@
 
 - Tune the startup channel immediately in fullscreen. The channel list warms up after 15 seconds of continuous playback or loads as soon as you open it. Channel stepping and number entry work while the list is loading.
 - Press Left from the TV channel list for Search and Right for Menu. Open app-wide settings from Menu. TV text fields open the keyboard when you press OK.
+- Press OK in fullscreen to see the channel name and Now/Next programme info when available. Hold OK for playback sources. Open the full schedule from Menu → TV guide.
 - Enter IPTV playlist or live addon links directly on TV, sync from the mobile app, or choose phone browser setup when needed.
 - Show or hide All channels and Favourites from Home lists on TV or mobile. Sync and encrypted backups include these choices.
 - Improve stream fallback timing, keep a single-source retry for IPTV, and fix accidental pauses when confirming channel numbers.

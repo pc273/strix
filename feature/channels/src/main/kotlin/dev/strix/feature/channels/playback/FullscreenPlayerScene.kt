@@ -63,9 +63,8 @@ import kotlinx.coroutines.delay
  * expanded — nothing is re-measured per frame, so the morph is smooth on a 2 GB TV and
  * only this subtree recomposes during it. One surface throughout = no black flash.
  *
- * When expanded, a transparent focusable layer captures the remote: Back exits (or hides
- * the overlay first), OK toggles play/pause, and any D-pad press reveals the
- * [PlayerOverlay] (channel + now/next), which auto-hides after a fixed idle window.
+ * When expanded, OK and the D-pad reveal the [PlayerOverlay] with the channel and
+ * now/next programme info. Back hides the overlay or returns to the channel list.
  */
 @UnstableApi
 @Composable
@@ -78,13 +77,12 @@ fun FullscreenPlayerScene(
     picture: Picture,
     channel: Channel?,
     epg: NowNext?,
-    isPlaying: Boolean,
     slotRect: Rect,
     rootWidth: Int,
     rootHeight: Int,
     focus: FocusRequester,
     onBack: () -> Unit,
-    onToggle: () -> Unit,
+    onPlayPause: () -> Unit,
     onChannelStep: (Boolean) -> Unit = {},
     onOptions: () -> Unit = {},
 ) {
@@ -97,6 +95,11 @@ fun FullscreenPlayerScene(
     var overlayVisible by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var okDownTime by remember { mutableLongStateOf(-1L) }
+
+    fun showOverlay() {
+        overlayVisible = true
+        interaction++
+    }
 
     // Show the overlay when opening fullscreen; clear it when leaving.
     LaunchedEffect(expanded) {
@@ -175,9 +178,13 @@ fun FullscreenPlayerScene(
                                 okDownTime = -1L
                                 if (matchesDown && !native.isCanceled) {
                                     if (native.eventTime - native.downTime >= 500L) onOptions()
-                                    else { onToggle(); overlayVisible = true; interaction++ }
+                                    else showOverlay()
                                 }
                             }
+                            return@onKeyEvent true
+                        }
+                        if (event.key == Key.MediaPlayPause) {
+                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onPlayPause()
                             return@onKeyEvent true
                         }
                         if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -189,13 +196,11 @@ fun FullscreenPlayerScene(
                             }
                             Key.DirectionUp, Key.DirectionDown -> {
                                 onChannelStep(event.key == Key.DirectionDown)
-                                overlayVisible = true
-                                interaction++
+                                showOverlay()
                                 true
                             }
                             Key.DirectionLeft, Key.DirectionRight -> {
-                                overlayVisible = true
-                                interaction++
+                                showOverlay()
                                 true
                             }
                             else -> false
@@ -208,7 +213,7 @@ fun FullscreenPlayerScene(
                 exit = fadeOut(tween(OVERLAY_FADE_MS)),
             ) {
                 if (current != null) {
-                    PlayerOverlayContainer(channel = current, epg = epg, isPlaying = isPlaying)
+                    PlayerOverlayContainer(channel = current, epg = epg)
                 }
             }
         }

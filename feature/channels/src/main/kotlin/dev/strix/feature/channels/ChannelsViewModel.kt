@@ -93,7 +93,7 @@ class ChannelsViewModel
         /** Explicit playback picture state (Connecting / Playing / Unavailable). */
         val picture: StateFlow<StreamPlaybackController.Picture> = controller.picture
 
-        /** Whether the current stream is actively playing (drives the fullscreen overlay). */
+        /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
 
         /** Deterministic keypad entry; commits straight to [zap] on the VM scope. */
