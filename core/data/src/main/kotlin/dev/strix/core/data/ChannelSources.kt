@@ -3,6 +3,7 @@ package dev.strix.core.data
 import dev.strix.core.domain.repository.ChannelRepository
 import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelId
+import dev.strix.core.model.LiveChannelIdentity
 import dev.strix.core.network.addon.AddonClient
 import org.json.JSONObject
 import org.json.JSONArray
@@ -29,24 +30,36 @@ object ChannelSources {
     fun allowed(ref: String, urls: List<String>, disabled: Set<String>, client: AddonClient): Boolean =
         !ref.startsWith("addon:") || client.referenceProvider(ref, urls)?.let { enabled(it,disabled,client) } == true
 
-    suspend fun references(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,
-        repo: ChannelRepository, urls: List<String>, disabled: Set<String>, client: AddonClient): List<String> {
+    fun owner(id: String, groups: Map<String,List<String>>): String =
+        groups.entries.firstOrNull { id in it.value }?.key ?: id
+
+    fun members(id: String, groups: Map<String,List<String>>): List<String> =
+        groups[owner(id,groups)] ?: listOf(id)
+
+    data class Source(val reference: String, val label: String)
+
+    suspend fun sources(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,
+        repo: ChannelRepository, urls: List<String>, disabled: Set<String>, client: AddonClient): List<Source> {
         val anchor = channel.id.value
-        // Recover an old combined-playlist anchor when only its stream URL hash changed.
         val stablePrefix = if (anchor.startsWith("m3u:") && !channel.epgChannelId.isNullOrBlank()) anchor.substringBeforeLast(':') else null
         val previous = if (stablePrefix == null) null else groups.keys.singleOrNull { it.startsWith("$stablePrefix:") && it.substringAfterLast(':').matches(Regex("[0-9a-f]{24}")) }
-        val ids = groups[anchor] ?: previous?.let { groups[it] } ?: listOf(anchor)
-        val explicit = mutableListOf<String>(); val alternatives = mutableListOf<String>()
-        for (id in ids) {
-            val c = if (id == channel.id.value) channel else library.firstOrNull { it.id.value == id } ?: repo.channelById(ChannelId(id)) ?: continue
-            if (c.streamUrl.startsWith("addon:")) {
-                explicit += c.streamUrl
-                alternatives += client.alternateReferences(c.streamUrl, urls)
-            } else {
-                explicit += c.streamUrl
-                explicit += repo.variants(c.id).map { it.streamUrl }
-            }
+        val ids = if(previous != null && owner(anchor,groups)==anchor && anchor !in groups) groups.getValue(previous).map { if(it==previous) anchor else it } else members(anchor,groups)
+        val saved = library.associateBy { it.id.value }
+        val result = mutableListOf<Source>()
+        fun add(c: Channel) {
+            val provider = if(c.streamUrl.startsWith("addon:")) c.group ?: "Addon" else "IPTV"
+            result += Source(c.streamUrl, "$provider · ${c.name}")
         }
-        return (explicit + alternatives).distinct().filter { allowed(it,urls,disabled,client) }
+        for (id in ids) {
+            val c = if (id == anchor) channel else saved[id] ?: repo.channelById(ChannelId(id)) ?: continue
+            add(c)
+            if (!c.streamUrl.startsWith("addon:")) repo.variants(c.id).filter { LiveChannelIdentity.compatible(c,it) }.forEach(::add)
+        }
+        // Never guess that another addon's catalogue ID identifies the same live feed.
+        return result.distinctBy { it.reference }.filter { allowed(it.reference,urls,disabled,client) }
     }
+
+    suspend fun references(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,
+        repo: ChannelRepository, urls: List<String>, disabled: Set<String>, client: AddonClient): List<String> =
+        sources(channel,groups,library,repo,urls,disabled,client).map { it.reference }
 }

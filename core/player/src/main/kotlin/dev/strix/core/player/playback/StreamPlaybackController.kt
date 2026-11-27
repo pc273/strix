@@ -152,7 +152,7 @@ class StreamPlaybackController(
         mutablePicture.value = Picture.Connecting
         job = scope.launch {
             try {
-                val found = referenceProvider?.invoke().orEmpty().distinct().take(16)
+                val found = referenceProvider?.invoke().orEmpty().distinct()
                 if (id == generation) {
                     refs = found
                     advance(id)

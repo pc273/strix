@@ -6,6 +6,7 @@ import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelClassifier
 import dev.strix.core.model.ChannelId
 import dev.strix.core.model.ChannelQuality
+import dev.strix.core.model.LiveChannelIdentity
 
 /**
  * Entity <-> domain mapping. Kept as a single, direct transformation (no intermediate
@@ -43,13 +44,13 @@ fun Channel.toEntity(sortIndex: Int): ChannelEntity {
         channelId = id.value,
         name = name,
         // Reuse the parsed quality so the name is only scanned once per import.
-        displayName = ChannelQuality.displayName(name, quality),
+        displayName = LiveChannelIdentity.name(name),
         streamUrl = streamUrl,
         logoUrl = logoUrl,
         groupTitle = ChannelQuality.cleanCategory(group),
         number = number,
         sortIndex = sortIndex,
-        baseKey = ChannelQuality.groupKey(epgChannelId, quality),
+        baseKey = "live:${LiveChannelIdentity.key(name).ifBlank { id.value }}",
         qualityRank = quality.qualityRank,
         qualityLabel = quality.qualityLabel,
         epgChannelId = epgChannelId,

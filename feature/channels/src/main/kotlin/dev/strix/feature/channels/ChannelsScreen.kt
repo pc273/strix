@@ -91,6 +91,7 @@ fun ChannelsScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sourceCounts by viewModel.sourceCounts.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val previewChannel by viewModel.previewChannel.collectAsStateWithLifecycle()
     val previewEpg by viewModel.previewEpg.collectAsStateWithLifecycle()
@@ -297,6 +298,7 @@ fun ChannelsScreen(
                                             }
                                         ChannelRow(
                                             channel = channel,
+                                            sourceCount = sourceCounts[channel.id.value] ?: 1,
                                             focusRequester = rowFocus,
                                             onFocused = { viewModel.onIntent(ChannelsIntent.ChannelFocused(channel)) },
                                             onClick = { viewModel.openFullscreen(channel, index) },

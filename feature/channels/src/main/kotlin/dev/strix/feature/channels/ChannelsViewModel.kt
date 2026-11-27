@@ -119,6 +119,8 @@ class ChannelsViewModel
         private var addonGeneration = 0
         val addonResults = MutableStateFlow<List<Channel>>(emptyList())
         val streamChoices = MutableStateFlow<List<PlaybackOption>>(emptyList())
+        val playbackSources = MutableStateFlow<List<ChannelSources.Source>>(emptyList())
+        val sourceCounts = catalogueRevision.map { preferences.sourceGroups.values.flatMap { ids -> ids.map { it to ids.size } }.toMap() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
         val addonBusy = MutableStateFlow(false)
         val addonMessage = MutableStateFlow("")
 
@@ -223,16 +225,22 @@ class ChannelsViewModel
         }
         private suspend fun sourceReferences(channel: Channel, config: StreamSourceConfig.Combined?): List<String> =
             ChannelSources.references(channel,preferences.sourceGroups,library.value,channelRepository,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)
-        fun loadStreams(channel: Channel) {
+        fun loadStreams(channel: Channel, reference: String? = null) {
             addonJob?.cancel()
             val generation = ++addonGeneration
             streamChoices.value = emptyList()
+            if(reference==null) playbackSources.value = emptyList()
             addonBusy.value = true
-            addonMessage.value = "Loading streams…"
+            addonMessage.value = if(reference==null) "Loading sources…" else "Loading streams…"
             addonJob = viewModelScope.launch {
                 try {
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
-                    val refs = sourceReferences(channel, config)
+                    if(reference==null){
+                        playbackSources.value = ChannelSources.sources(channel,preferences.sourceGroups,library.value,channelRepository,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)
+                        addonMessage.value = "${playbackSources.value.size} sources · choose one"
+                        return@launch
+                    }
+                    val refs = listOf(reference)
                     val found = linkedMapOf<Pair<String,Map<String,String>>,PlaybackOption>()
                     for (ref in refs) {
                         val options = if (ref.startsWith("addon:")) {
@@ -255,6 +263,24 @@ class ChannelsViewModel
         }
         fun stopAddonBrowse() { addonGeneration++; addonJob?.cancel(); addonBusy.value = false }
         fun focused(): Channel? = focusedChannel.value
+        fun playSource(channel: Channel, reference: String) {
+            stopAddonBrowse()
+            directChoice = null
+            focusedChannel.value = channel
+            if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
+            mutableLanding.value = null
+            mutableMode.value = ScreenMode.Fullscreen
+            controller.play("source:${channel.id.value}:${reference.hashCode()}", {
+                val config = credentialStore.current() as? StreamSourceConfig.Combined
+                controller.configureBuffer(config?.bufferSeconds ?: 10, config?.lowRam ?: true)
+                listOf(reference)
+            }, { ref ->
+                val config = credentialStore.current() as? StreamSourceConfig.Combined
+                if(ref.startsWith("addon:")) {
+                    if(ChannelSources.allowed(ref,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(ref,config?.addonUrls.orEmpty()) else emptyList()
+                } else listOf(PlaybackOption(ref))
+            }, onWorking = { preferences.remember(channel,it) })
+        }
         fun playChoice(channel: Channel, option: PlaybackOption) {
             stopAddonBrowse()
             directChoice = channel to option

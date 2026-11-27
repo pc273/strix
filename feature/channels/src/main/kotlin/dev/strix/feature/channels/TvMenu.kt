@@ -65,11 +65,14 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     var disabled by remember { mutableStateOf(vm.preferences.disabledAddons) }
     var installed by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
     LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings(); if (page == "Storage") { storageConfirm = ""; maintenance() } }
-    LaunchedEffect(Unit) { if (openStreams) selected?.let(vm::loadStreams) }
+    LaunchedEffect(Unit) { if (openStreams) selected?.let { vm.loadStreams(it) } }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
     val choices by vm.streamChoices.collectAsStateWithLifecycle()
+    val sources by vm.playbackSources.collectAsStateWithLifecycle()
+    var chosenReference by remember { mutableStateOf<String?>(null) }
+    val sourceSelected = chosenReference != null
     val message by vm.addonMessage.collectAsStateWithLifecycle()
     val busy by vm.addonBusy.collectAsStateWithLifecycle()
     val favourites by vm.favourites.collectAsStateWithLifecycle()
@@ -80,6 +83,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     fun goBack() {
         hideKeyboard()
         vm.stopAddonBrowse()
+        if(page == "Streams" && sourceSelected){chosenReference=null;selected?.let{vm.loadStreams(it)};return}
         if (page == "Menu" || (openStreams && page == "Streams")) onClose()
         else if (page == "Channel" || page == "Streams") { page = "Addons"; selected = null }
         else page = "Menu"
@@ -101,7 +105,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 item { GlassButton("Manage addons", { page = "Manage addons" }) }
                 item { GlassButton("Library (${library.size})", { page = "Library" }) }
                 item { GlassButton("Toggle favourite: ${vm.focused()?.label.orEmpty()}", { vm.toggleFavourite() }) }
-                item { GlassButton("Available streams for current channel", { vm.focused()?.let { selected = it; page = "Streams"; vm.loadStreams(it) } }) }
+                item { GlassButton("Playback sources for current channel", { vm.focused()?.let { selected = it; page = "Streams"; vm.loadStreams(it) } }) }
                 item { GlassButton("TV guide", onGuide) }
                 item { GlassButton("Refresh IPTV", { vm.refreshCurrent(); onClose() }) }
                 item { GlassButton("Pair mobile / Sync", onSync) }
@@ -163,16 +167,17 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
             "Channel" -> selected?.let { channel ->
                 Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp)
                 GlassButton("Play", { play(channel) })
-                GlassButton("Choose stream manually", { page = "Streams"; vm.loadStreams(channel) })
+                GlassButton("Playback sources", { page = "Streams"; vm.loadStreams(channel) })
                 GlassButton("Save to Library", { vm.saveAddon(channel, false) })
                 GlassButton(if (channel.id.value in favourites) "Saved in Favourites" else "Add to Favourites", { vm.saveAddon(channel, true) })
                 if (library.any { it.id == channel.id }) GlassButton("Remove from Library", { vm.removeAddon(channel); page = "Library" })
             }
             "Streams" -> selected?.let { channel ->
                 Text(message, color = StrixPalette.Muted)
-                GlassButton("Auto-play first working stream", { vm.playAuto(channel); onPlay() })
+                GlassButton(if(sourceSelected) "Play selected source" else "Auto-play first working stream", { val ref=chosenReference; if(ref==null) vm.playAuto(channel) else vm.playSource(channel,ref); onPlay() })
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(choices.size) { i -> val option = choices[i]; GlassButton(option.title ?: "Stream ${i + 1}", { vm.playChoice(channel, option); onPlay() }) }
+                    if(!sourceSelected) items(sources.size) { i -> val source = sources[i]; GlassButton("${i+1}. ${source.label}", { chosenReference=source.reference;vm.loadStreams(channel,source.reference) }) }
+                    else items(choices.size) { i -> val option = choices[i]; GlassButton(option.title ?: "Stream ${i + 1}", { vm.playChoice(channel, option); onPlay() }) }
                 }
             }
         }

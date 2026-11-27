@@ -48,6 +48,7 @@ fun ChannelRow(
     onFocused: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    sourceCount: Int = 1,
 ) {
     var focused by remember { mutableStateOf(false) }
     Surface(
@@ -80,7 +81,7 @@ fun ChannelRow(
             )
             ChannelLogo(channel)
             Text(
-                text = channel.label,
+                text = if(sourceCount > 1) "${channel.label} · $sourceCount sources" else channel.label,
                 color = StrixPalette.OnBackground,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
