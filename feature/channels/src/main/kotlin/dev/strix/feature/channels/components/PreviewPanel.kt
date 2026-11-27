@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,11 +25,11 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import dev.strix.core.designsystem.glass.glass
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
@@ -65,8 +66,8 @@ fun PreviewPanel(
     }
 
     Column(
-        modifier = modifier.glass(RoundedCornerShape(24.dp)).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.background(StrixPalette.Surface, RoundedCornerShape(20.dp)).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
             modifier =
@@ -96,6 +97,10 @@ fun PreviewPanel(
             }
         }
 
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (channel.remoteNumber > 0) Text(channel.remoteNumber.toString(), color = StrixPalette.Primary, fontSize = 13.sp)
+            Text(channel.label, color = StrixPalette.OnBackground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         if (current != null) {
             Text(text = current.title, color = StrixPalette.OnBackground, fontSize = 16.sp, maxLines = 2)
         } else {

@@ -31,14 +31,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import dev.strix.core.designsystem.glass.glass
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.model.Channel
 
@@ -74,8 +75,10 @@ fun ChannelRow(
                     if (it.isFocused) onFocused()
                 },
     ) {
-        // Only the focused row lifts onto a glass panel; the rest stay flat (cheap).
-        val surface = if (focused) Modifier.glass(RoundedCornerShape(14.dp)) else Modifier
+        val rowShape = RoundedCornerShape(12.dp)
+        val surface = if (focused) Modifier
+            .background(StrixPalette.SurfaceVariant, rowShape)
+            .border(2.dp, StrixPalette.Primary, rowShape) else Modifier
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -83,8 +86,9 @@ fun ChannelRow(
         ) {
             Text(
                 text = if (channel.remoteNumber > 0) channel.remoteNumber.toString() else "—",
-                color = StrixPalette.Muted,
+                color = if (focused) StrixPalette.Primary else StrixPalette.Muted,
                 fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 modifier = Modifier.width(44.dp),
             )
@@ -92,9 +96,10 @@ fun ChannelRow(
             Text(
                 text = (if (favourite) "★ " else "") + channel.label,
                 color = StrixPalette.OnBackground,
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (sourceCount > 1) {
