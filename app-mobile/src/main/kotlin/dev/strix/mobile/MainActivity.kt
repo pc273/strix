@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 (text.getChildAt(0) as TextView).text = (if(c.id.value in favourites) "★ " else "") + c.label
                 val count = discoveryCounts[c.id.value]?.takeIf { it > 1 } ?: sources[c.id.value] ?: 1
                 (text.getChildAt(1) as TextView).apply {
-                    text = listOfNotNull(
+                    this.text = listOfNotNull(
                         "$count sources".takeIf { count > 1 },
                         c.group?.takeIf{it.isNotBlank()} ?: c.qualityLabel ?: "Live TV".takeIf{!c.streamUrl.startsWith("addon:")}
                     ).joinToString(" · ")
