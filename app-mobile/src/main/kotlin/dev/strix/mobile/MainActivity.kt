@@ -18,6 +18,13 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.text.TextUtils
+import android.text.method.PasswordTransformationMethod
+import android.view.WindowManager
+import android.view.autofill.AutofillManager
+import android.view.inputmethod.EditorInfo
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -473,8 +480,8 @@ class MainActivity : ComponentActivity() {
     private fun button(parent: LinearLayout, title: String, action: () -> Unit): Button = styleButton(Button(this)).apply {
         text = title; setOnClickListener { if (!busy) action() }; parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4);bottomMargin=dp(4)})
     }
-    private fun field(parent: LinearLayout, label: String, initial: String = "", secret: Boolean = false, multi: Boolean = false): EditText {
-        if(!label.startsWith("Search"))parent.addView(TextView(this).apply { text = label; setTextColor(muted); textSize=13f; setPadding(0,dp(10),0,dp(4)) })
+    private fun field(parent: LinearLayout, label: String, initial: String = "", secret: Boolean = false, multi: Boolean = false, showLabel: Boolean = !label.startsWith("Search")): EditText {
+        if(showLabel)parent.addView(TextView(this).apply { text = label; setTextColor(muted); textSize=13f; setPadding(0,dp(10),0,dp(4)) })
         return EditText(this).apply {
             setText(initial); setTextColor(Color.WHITE); setHintTextColor(muted); textSize=16f
             inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if (multi) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_CLASS_TEXT
@@ -924,42 +931,133 @@ class MainActivity : ComponentActivity() {
             prefs.channelNumbers=result.getOrThrow();dialog.dismiss();returnTo()
         } };dialog.show()
     }
-    private var backupPassword: CharArray? = null
     private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val password = backupPassword; backupPassword = null
-        if(uri != null && password != null) task("Writing encrypted backup…") {
-            try { val snapshot = config.snapshot().toString().toByteArray(Charsets.UTF_8)
-                withContext(Dispatchers.IO) { val bytes=ConfigBackup.encrypt(password,snapshot); requireNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) } }
-                status.text="Backup saved"
-            } finally { password.fill('\u0000') }
-        } else password?.fill('\u0000')
+        if (uri != null) showBackupPassword(uri, restoring = false)
     }
     private val readBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val password=backupPassword; backupPassword=null
-        if(uri != null && password != null) task("Restoring configuration…") {
-            try { val snapshot=withContext(Dispatchers.IO) {
-                val bytes=requireNotNull(contentResolver.openInputStream(uri)).use { stream ->
-                    val buffer=java.io.ByteArrayOutputStream(); val chunk=ByteArray(8192)
-                    while(true){val n=stream.read(chunk);if(n<0)break;require(buffer.size()+n<=ConfigBackup.MAX_FILE);buffer.write(chunk,0,n)};buffer.toByteArray()
-                };JSONObject(ConfigBackup.decrypt(password,bytes).toString(Charsets.UTF_8))
-            }; config.apply(snapshot);status.text="Restored. Sync to TV when ready."
-            } finally { password.fill('\u0000') }
-        } else password?.fill('\u0000')
+        if (uri != null) showBackupPassword(uri, restoring = true)
     }
-    private fun backups() {
-        val body=screen("backup","Encrypted configuration backup");backAction={settings()}
-        fun ask(restore:Boolean) {
-            val input=EditText(this).apply{inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;hint="Password (8+ characters)"}
-            val dialog=AlertDialog.Builder(this).setTitle(if(restore)"Restore replaces phone configuration" else "Encrypt backup").setView(input)
-                .setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create()
-            dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if(input.length()<8){input.error="Use at least 8 characters";return@setOnClickListener}
-                backupPassword?.fill('\u0000');backupPassword=input.text.toString().toCharArray();input.text.clear();dialog.dismiss()
-                if(restore)readBackup.launch(arrayOf("*/*")) else createBackup.launch("strix-settings.strixbackup")
-            } };dialog.show()
+    private fun showBackupPassword(uri: Uri, restoring: Boolean) {
+        if (page != "backup") backups()
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
         }
-        button(body,"Export encrypted backup"){ask(false)};button(body,"Restore encrypted backup"){ask(true)}
-        status.text="Includes sources, groups, favourites, numbers and settings. Keep the password safe. Does not include video or guide caches."
+        val autofillHint = if (restoring) View.AUTOFILL_HINT_PASSWORD else "newPassword"
+        val passwordField = field(form, "Backup password", secret = true, showLabel = false).apply {
+            id = R.id.backup_password
+            isSaveEnabled = false
+            setAutofillHints(autofillHint)
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            imeOptions = if (restoring) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
+        }
+        val confirmation = if (restoring) null else field(form, "Confirm password", secret = true, showLabel = false).apply {
+            id = R.id.backup_confirm_password
+            isSaveEnabled = false
+            setAutofillHints(autofillHint)
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            imeOptions = EditorInfo.IME_ACTION_DONE
+        }
+        toggle(form, "Show password", false).setOnCheckedChangeListener { _, shown ->
+            for (input in listOfNotNull(passwordField, confirmation)) {
+                val cursor = input.selectionEnd.coerceIn(0, input.length())
+                input.transformationMethod = if (shown) null else PasswordTransformationMethod.getInstance()
+                input.setSelection(cursor)
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (restoring) "Unlock backup" else "Protect backup")
+            .setMessage(if (restoring) "Restoring replaces the settings on this phone." else "Use at least 8 characters. You’ll need this password to restore the backup.")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(if (restoring) "Restore" else "Save backup", null)
+            .create()
+        var submitted = false
+        dialog.setOnDismissListener {
+            passwordField.text.clear()
+            confirmation?.text?.clear()
+            if (!submitted && !restoring) lifecycleScope.launch { discardBackup(uri) }
+        }
+        dialog.setOnShowListener {
+            val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            submit.setOnClickListener {
+                if (passwordField.length() < 8) {
+                    passwordField.error = "Use at least 8 characters"
+                    passwordField.requestFocus()
+                    return@setOnClickListener
+                }
+                if (confirmation != null && !TextUtils.equals(passwordField.text, confirmation.text)) {
+                    confirmation.error = "Passwords don’t match"
+                    confirmation.requestFocus()
+                    return@setOnClickListener
+                }
+                val password = CharArray(passwordField.length()) { passwordField.text[it] }
+                submitted = true
+                if (!restoring) getSystemService(AutofillManager::class.java)?.commit()
+                dialog.dismiss()
+                if (restoring) restoreBackup(uri, password) else writeBackup(uri, password)
+            }
+            (confirmation ?: passwordField).setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+                submit.performClick()
+                true
+            }
+            passwordField.requestFocus()
+            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        dialog.show()
+    }
+
+    private fun writeBackup(uri: Uri, password: CharArray) = task("Writing encrypted backup…") {
+        var written = false
+        try {
+            val snapshot = config.snapshot()
+            withContext(Dispatchers.IO) {
+                val bytes = ConfigBackup.encrypt(password, snapshot.toString().toByteArray(Charsets.UTF_8))
+                requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                written = true
+            }
+            status.text = "Backup saved"
+        } finally {
+            password.fill('\u0000')
+            if (!written) withContext(NonCancellable) { discardBackup(uri) }
+        }
+    }
+
+    private suspend fun discardBackup(uri: Uri) = withContext(Dispatchers.IO) {
+        // CreateDocument provides a new file. Remove it if the export never completed.
+        runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
+    }
+
+    private fun restoreBackup(uri: Uri, password: CharArray) = task("Restoring configuration…") {
+        try {
+            val snapshot = withContext(Dispatchers.IO) {
+                val bytes = requireNotNull(contentResolver.openInputStream(uri)).use { stream ->
+                    val buffer = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    while (true) {
+                        val count = stream.read(chunk)
+                        if (count < 0) break
+                        require(buffer.size() + count <= ConfigBackup.MAX_FILE)
+                        buffer.write(chunk, 0, count)
+                    }
+                    buffer.toByteArray()
+                }
+                JSONObject(ConfigBackup.decrypt(password, bytes).toString(Charsets.UTF_8))
+            }
+            config.apply(snapshot)
+            status.text = "Restored. Sync to TV when ready."
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private fun backups() {
+        val body = screen("backup", "Configuration backup")
+        backAction = { settings() }
+        status.text = "Save or restore your sources, groups, favourites and settings in an encrypted file."
+        button(body, "Export backup") { createBackup.launch("strix-settings.strixbackup") }
+        button(body, "Restore backup") { readBackup.launch(arrayOf("*/*")) }
     }
     private var vodId: String? = null
     private val history by lazy { getSharedPreferences("mobile_watch_positions",MODE_PRIVATE) }
@@ -1154,5 +1252,5 @@ class MainActivity : ComponentActivity() {
         if (resumePlayer) player?.play()
         resumePlayer = false
     }
-    override fun onDestroy(){backupPassword?.fill('\u0000');backupPassword=null;job?.cancel();release();super.onDestroy()}
+    override fun onDestroy(){job?.cancel();release();super.onDestroy()}
 }
