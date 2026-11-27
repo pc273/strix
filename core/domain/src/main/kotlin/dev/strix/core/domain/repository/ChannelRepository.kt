@@ -23,6 +23,12 @@ interface ChannelRepository {
     /** Looks up a single channel by id, or `null` if unknown. */
     suspend fun channelById(id: ChannelId): Channel?
 
+    /** Looks up existing channels keyed by the requested IDs, including migrated IDs. */
+    suspend fun channelsByIds(ids: List<ChannelId>): Map<ChannelId, Channel>
+
+    /** Returns a bounded snapshot of results for a non-empty search. */
+    suspend fun searchChannels(query: String, limit: Int): List<Channel>
+
     /** Looks up a channel by its fixed keypad [number] (remote zapping), or `null`. */
     suspend fun channelByNumber(number: Int): Channel?
 

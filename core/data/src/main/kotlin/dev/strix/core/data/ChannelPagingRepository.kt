@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.Flow
  */
 interface ChannelPagingRepository {
     /**
-     * A paged stream of channels. A non-blank [query] runs an FTS prefix search across
-     * all channels; otherwise a non-null [category] filters by group.
+     * A paged stream of channels. A non-blank [query] runs an FTS prefix search.
+     * A non-null [category] limits the browse or search to that category.
      *
      * Placeholders are enabled so the list reports its full size: the UI can jump
      * (scrollToItem) to any row — e.g. a keypad-zapped channel far down — and only the

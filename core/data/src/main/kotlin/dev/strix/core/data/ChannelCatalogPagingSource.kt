@@ -34,12 +34,14 @@ internal class ChannelCatalogPagingSource(
         registerInvalidatedCallback { db.invalidationTracker.removeObserver(observer) }
     }
 
-    // The key is a channelNumber (1-based); a far jump re-loads one window there.
+    // Refresh/append keys are inclusive starts; prepend keys are exclusive ends.
     override val jumpingSupported: Boolean = true
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, ChannelEntity> {
-        val start = (params.key ?: 1).coerceAtLeast(1)
-        val page = dao.numberedPage(startNumber = start, limit = params.loadSize)
+        val end = (params as? LoadParams.Prepend)?.key
+        val start = if (end != null) (end - params.loadSize).coerceAtLeast(1) else params.key ?: 1
+        val limit = if (end != null) end - start else params.loadSize
+        val page = dao.numberedPage(startNumber = start, limit = limit)
         val rows = page.rows
         if (rows.isEmpty()) {
             return LoadResult.Page(emptyList(), prevKey = null, nextKey = null)
@@ -49,7 +51,7 @@ internal class ChannelCatalogPagingSource(
         val lastNumber = rows.last().channelNumber
         return LoadResult.Page(
             data = rows,
-            prevKey = if (firstNumber <= 1) null else (firstNumber - params.loadSize).coerceAtLeast(1),
+            prevKey = firstNumber.takeIf { it > 1 },
             nextKey = if (lastNumber >= page.total) null else lastNumber + 1,
             itemsBefore = firstNumber - 1,
             itemsAfter = (page.total - lastNumber).coerceAtLeast(0),

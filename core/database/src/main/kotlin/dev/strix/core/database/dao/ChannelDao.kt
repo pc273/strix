@@ -84,10 +84,11 @@ interface ChannelDao {
         SELECT c.* FROM channels AS c
         JOIN channels_fts AS f ON f.channelId = c.channelId
         WHERE channels_fts MATCH :match AND c.isPrimary = 1 AND c.category != 'Adulte'
+          AND (:category IS NULL OR c.category = :category)
         ORDER BY c.sortIndex ASC
         """,
     )
-    fun searchPagingSource(match: String): PagingSource<Int, ChannelEntity>
+    fun searchPagingSource(match: String, category: String? = null): PagingSource<Int, ChannelEntity>
 
     @Query("SELECT * FROM channels ORDER BY sortIndex ASC")
     fun observeAll(): Flow<List<ChannelEntity>>
@@ -105,6 +106,19 @@ interface ChannelDao {
 
     @Query("SELECT * FROM channels WHERE channelId = :channelId LIMIT 1")
     suspend fun findByChannelId(channelId: String): ChannelEntity?
+
+    @Query("SELECT * FROM channels WHERE channelId IN (:ids)")
+    suspend fun findByChannelIds(ids: List<String>): List<ChannelEntity>
+
+    @Query(
+        """
+        SELECT c.* FROM channels AS c
+        JOIN channels_fts AS f ON f.channelId = c.channelId
+        WHERE channels_fts MATCH :match
+        ORDER BY c.sortIndex ASC LIMIT :limit
+        """,
+    )
+    suspend fun searchLimited(match: String, limit: Int): List<ChannelEntity>
 
     /** The channel with a given fixed keypad number (see [channelNumbersInOrder]). */
     @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND " +
@@ -151,7 +165,7 @@ interface ChannelDao {
 
     /** The next channel (representative) in playlist order, for D-pad zapping. */
     @Query(
-        "SELECT * FROM channels WHERE isPrimary = 1 AND sortIndex > " +
+        "SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND sortIndex > " +
             "(SELECT sortIndex FROM channels WHERE channelId = :channelId) " +
             "ORDER BY sortIndex ASC LIMIT 1",
     )
@@ -159,7 +173,7 @@ interface ChannelDao {
 
     /** The previous channel (representative) in playlist order. */
     @Query(
-        "SELECT * FROM channels WHERE isPrimary = 1 AND sortIndex < " +
+        "SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND sortIndex < " +
             "(SELECT sortIndex FROM channels WHERE channelId = :channelId) " +
             "ORDER BY sortIndex DESC LIMIT 1",
     )

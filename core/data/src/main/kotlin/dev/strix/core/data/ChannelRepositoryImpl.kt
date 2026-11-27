@@ -95,13 +95,35 @@ class ChannelRepositoryImpl
 
         override suspend fun channelById(id: ChannelId): Channel? =
             withContext(dispatchers.io) {
-                val exact = dao.findByChannelId(id.value)?.toDomain()
-                val fallback = if (exact == null && id.value.startsWith("m3u:") && id.value.substringAfterLast(':').matches(Regex("[0-9a-f]{24}"))) {
-                    val parts = id.value.substringBeforeLast(':').split(':', limit = 3)
-                    if (parts.size == 3 && !parts[2].contains("://")) dao.findPrimaryByEpg("m3u:${parts[1]}:", parts[2]).singleOrNull()?.toDomain() else null
-                } else null
-                (exact ?: fallback)?.let(preferences::numbered)
+                (dao.findByChannelId(id.value)?.toDomain() ?: findMovedPlaylistChannel(id))?.let(preferences::numbered)
             }
+
+        override suspend fun channelsByIds(ids: List<ChannelId>): Map<ChannelId, Channel> =
+            withContext(dispatchers.io) {
+                val found = HashMap<ChannelId, Channel>()
+                for (chunk in ids.distinct().chunked(400)) {
+                    dao.findByChannelIds(chunk.map { it.value }).forEach { row ->
+                        val channel = preferences.numbered(row.toDomain())
+                        found[channel.id] = channel
+                    }
+                    for (id in chunk) {
+                        if (id !in found) findMovedPlaylistChannel(id)?.let { found[id] = preferences.numbered(it) }
+                    }
+                }
+                found
+            }
+
+        private suspend fun findMovedPlaylistChannel(id: ChannelId): Channel? {
+            if (!id.value.startsWith("m3u:") || !id.value.substringAfterLast(':').matches(PLAYLIST_ID_HASH)) return null
+            val parts = id.value.substringBeforeLast(':').split(':', limit = 3)
+            if (parts.size != 3 || parts[2].contains("://")) return null
+            return dao.findPrimaryByEpg("m3u:${parts[1]}:", parts[2]).singleOrNull()?.toDomain()
+        }
+
+        override suspend fun searchChannels(query: String, limit: Int): List<Channel> = withContext(dispatchers.io) {
+            val match = FtsQuery.prefixMatch(query) ?: return@withContext emptyList()
+            dao.searchLimited(match, limit.coerceAtLeast(0)).map { preferences.numbered(it.toDomain()) }
+        }
 
         override suspend fun channelByNumber(number: Int): Channel? =
             withContext(dispatchers.io) {
@@ -157,11 +179,12 @@ class ChannelRepositoryImpl
                     PagingConfig(
                         pageSize = PAGE_SIZE,
                         enablePlaceholders = true,
+                        maxSize = PAGE_SIZE * 6,
                         jumpThreshold = PAGE_SIZE * JUMP_THRESHOLD_PAGES,
                     ),
                 pagingSourceFactory = {
                     when {
-                        match != null -> dao.searchPagingSource(match)
+                        match != null -> dao.searchPagingSource(match, group)
                         group != null -> dao.pagingSourceByCategory(group)
                         // Full catalogue: keyset source so deep scroll/zap stay O(pageSize).
                         else -> ChannelCatalogPagingSource(dao, database)
@@ -247,14 +270,13 @@ class ChannelRepositoryImpl
         private suspend fun fetchAndImportM3u(url: String): Int {
             val categories = categoryMap()
             val request = Request.Builder().url(url).build()
-            val count =
-                okHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("Unexpected HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("Empty response body")
-                    // Replace the catalogue: clear, then stream the new entries in batches.
+            return okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Unexpected HTTP ${response.code}")
+                val body = response.body ?: throw IOException("Empty response body")
+                database.withTransaction {
                     dao.clearChannels()
                     dao.clearFts()
-                    body.charStream().buffered().useLines { lines ->
+                    val count = body.charStream().buffered().useLines { lines ->
                         val channels =
                             parser
                                 .parse(lines)
@@ -264,9 +286,11 @@ class ChannelRepositoryImpl
                             dao.insertBatch(batch, fts)
                         }
                     }
+                    if (count == 0) throw IOException("No playable channels in playlist")
+                    dao.finalizeGroups()
+                    count
                 }
-            dao.finalizeGroups()
-            return count
+            }
         }
 
         private suspend fun importXtream(config: StreamSourceConfig.Xtream): StrixResult<Int> =
@@ -283,14 +307,16 @@ class ChannelRepositoryImpl
                             .filterNot { isSeparatorChannel(it.name, it.streamUrl) }
                             .map { it.categorized(categories) }
                             .toList()
-                    dao.clearChannels()
-                    dao.clearFts()
-                    val count =
-                        importer.import(channels.asSequence()) { c, fts ->
+                    database.withTransaction {
+                        dao.clearChannels()
+                        dao.clearFts()
+                        val count = importer.import(channels.asSequence()) { c, fts ->
                             dao.insertBatch(c, fts)
                         }
-                    dao.finalizeGroups()
-                    count
+                        if (count == 0) throw IOException("No playable channels in playlist")
+                        dao.finalizeGroups()
+                        count
+                    }
                 }.asSuccess()
             } catch (e: IOException) {
                 StrixError.Network(message = e.message, cause = e).asFailure()
@@ -299,6 +325,7 @@ class ChannelRepositoryImpl
         private companion object {
             const val PAGE_SIZE = 40
             const val MAX_FETCH_ATTEMPTS = 3
+            val PLAYLIST_ID_HASH = Regex("[0-9a-f]{24}")
 
             // Big enough that ordinary row-by-row scrolling never triggers a jump, small
             // enough that a keypad zap across the catalogue does.
