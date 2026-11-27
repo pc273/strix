@@ -1,5 +1,15 @@
 # Strix changelog
 
+## 0.7.8 — TV startup and setup
+
+- Tune the startup channel immediately in fullscreen. The channel list warms up after 15 seconds of continuous playback or loads as soon as you open it. Channel stepping and number entry work while the list is loading.
+- Press Left from the TV channel list for Search and Right for Menu. Open app-wide settings from Menu. TV text fields open the keyboard when you press OK.
+- Enter IPTV playlist or live addon links directly on TV, sync from the mobile app, or choose phone browser setup when needed.
+- Show or hide All channels and Favourites from Home lists on TV or mobile. Sync and encrypted backups include these choices.
+- Improve stream fallback timing, keep a single-source retry for IPTV, and fix accidental pauses when confirming channel numbers.
+- Reduce addon-only import work by bounding catalogue requests and filtering for live TV. Keep the existing channel list if an M3U or Xtream refresh fails.
+- Refresh the TV and mobile interfaces and give each app its own launcher name and icon. On mobile, choose the backup file first, then enter the password with autofill and a visibility toggle.
+
 ## 0.7.7 — V7.7
 
 - Separate TV search browsing from keyboard editing and remove the redundant Done button.
