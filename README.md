@@ -22,8 +22,8 @@ Get the APKs from [Releases → Latest](https://github.com/pc273/strix/releases/
 
 | App | Release asset | Purpose |
 | --- | --- | --- |
-| Android TV | `Strix-TV-<version>.apk` | D-pad navigation, numeric channel switching and fullscreen live TV |
-| Android phone | `Strix-Mobile-<version>.apk` | Live playback, channel management and TV configuration |
+| Android TV | `Strix-Live-TV-<version>.apk` | D-pad navigation, numeric channel switching and fullscreen live TV |
+| Android phone | `Strix-Live-Mobile-<version>.apk` | Live playback, channel management and TV configuration |
 
 Android 8.0 (API 26) or newer is required. Sideload the appropriate APK and add your own sources. For updates, use APKs signed with the same release key. Back up your configuration before migrating from an old debug-signed build.
 
@@ -42,6 +42,9 @@ Android 8.0 (API 26) or newer is required. Sideload the appropriate APK and add 
 - Remote number keypad with custom channel numbers, favourites and cyclic navigation.
 - Direct fullscreen startup with a selectable startup group.
 - D-pad-first Compose TV interface and storage/cache management.
+- Enter source links directly on the TV or choose phone setup when you need it.
+- Press Right from a channel row to open Menu. Back returns to that row, and Back again leaves the app.
+- Use **Settings → Home lists** on TV or mobile to show or hide All channels and Favourites.
 
 ### Android mobile
 
@@ -51,9 +54,9 @@ Android 8.0 (API 26) or newer is required. Sideload the appropriate APK and add 
 
 ## Getting started
 
-1. Add your own IPTV playlist or compatible live TV addon in the mobile app or TV setup.
+1. Open **Enter links on TV** to add M3U or live addon URLs directly. You can also configure sources in the mobile app or use the phone browser option on the TV.
 2. Organize channels into a custom group, assign numbers and optionally add fallback sources.
-3. Pair your TV and phone on the same local network and sync the configuration.
+3. If you configured sources in the mobile app, pair your TV and phone on the same local network and sync the configuration.
 4. Choose the TV startup group and fullscreen preference for convenient remote-first playback.
 
 Strix does not include playlists, subscriptions or channels. Use sources you are authorized to access. Addon availability, playback and recovery times depend on the provider and device.
@@ -162,7 +165,7 @@ Architectural decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
 ## Downloads and version history
 
-Download Strix TV and Strix Mobile APKs from this repository's [latest release](../../releases/latest). See [all releases](../../releases) and the [changelog](CHANGELOG.md). The installed version is visible in Settings on either device. Both apps use `version.properties` for versioning.
+Download the TV and mobile APKs from this repository's [latest release](../../releases/latest). See [all releases](../../releases) and the [changelog](CHANGELOG.md). The installed version is visible in Settings on either device. Both apps use `version.properties` for versioning.
 
 ### Official APK signing
 
