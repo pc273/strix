@@ -28,6 +28,11 @@ import dev.strix.core.network.resilience.retryWithBackoff
 import dev.strix.core.network.xtream.XtreamClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -216,11 +221,7 @@ class ChannelRepositoryImpl
         private suspend fun importCombined(config: StreamSourceConfig.Combined): StrixResult<Int> =
             try {
                 val categories = categoryMap()
-                val addonChannels = (if (config.playlistUrls.isEmpty()) config.addonUrls else emptyList()).flatMapIndexed { index, url ->
-                    try { addonClient.channels(url, index) }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { emptyList() }
-                }
+                val addonChannels = if (config.playlistUrls.isEmpty()) importAddonChannels(config.addonUrls) else emptyList()
                 database.withTransaction {
                     dao.clearChannels()
                     dao.clearFts()
@@ -256,6 +257,19 @@ class ChannelRepositoryImpl
                 // Do not expose configured manifest URLs or tokens in errors.
                 StrixError.Network(message = "Could not refresh one or more sources", cause = null).asFailure()
             }
+
+        private suspend fun importAddonChannels(urls: List<String>): List<Channel> = coroutineScope {
+            val requests = Semaphore(2)
+            urls.map { url ->
+                async {
+                    requests.withPermit {
+                        try { addonClient.channels(url) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { emptyList() }
+                    }
+                }
+            }.awaitAll().flatten()
+        }
 
         private suspend fun importM3u(url: String): StrixResult<Int> =
             try {

@@ -3,17 +3,22 @@ package dev.strix.core.network.addon
 import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelId
 import dev.strix.core.model.PlaybackOption
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.time.LocalDate
-import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,7 +31,7 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
     private val searchManifests = object : LinkedHashMap<String, CachedManifest>(8, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedManifest>?) = size > 8
     }
-    private fun searchManifest(url: String): JSONObject {
+    private suspend fun searchManifest(url: String): JSONObject {
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(searchManifests) { searchManifests[url]?.takeIf { now - it.fetched < 120_000 }?.let { return it.data } }
         val data = json(base(url))
@@ -49,12 +54,30 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         return builder.build()
     }
 
-    private fun json(url: HttpUrl): JSONObject = http.newCall(Request.Builder().url(url).build()).execute().use { response ->
-        if (!response.isSuccessful) throw IOException("Addon HTTP ${response.code}")
-        val source = response.body?.source() ?: throw IOException("Empty addon response")
-        // Bound JSON memory even when content length is absent.
-        if (source.request(MAX_JSON_BYTES + 1)) throw IOException("Addon response too large")
-        JSONObject(source.readUtf8())
+    private suspend fun json(url: HttpUrl): JSONObject = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(Request.Builder().url(url).build())
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = response.use {
+                    if (!continuation.isActive) return
+                    try {
+                        if (!response.isSuccessful) throw IOException("Addon HTTP ${response.code}")
+                        val source = response.body?.source() ?: throw IOException("Empty addon response")
+                        // Bound the decompressed body even when content length is absent.
+                        if (source.request(MAX_JSON_BYTES + 1)) throw IOException("Addon response too large")
+                        Result.success(JSONObject(source.readUtf8()))
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+                continuation.resumeWith(result)
+            }
+        })
     }
 
     private fun JSONArray?.objects(): Sequence<JSONObject> = sequence {
@@ -65,23 +88,28 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
     private fun JSONObject.string(key: String): String? =
         optString(key, "").takeIf { it.isNotBlank() && it != "null" }
 
-    private fun isLive(type: String, name: String): Boolean {
-        val t = type.lowercase()
-        if (Regex("replay|highlights|vod|archive", RegexOption.IGNORE_CASE).containsMatchIn(name)) return false
-        return t in setOf("tv", "channel", "live", "livetv", "live_tv", "sports", "sport", "event", "events") ||
-            (t == "other" && Regex("live|sport|cricket|iptv|channel", RegexOption.IGNORE_CASE).containsMatchIn(name)) ||
-            (t in setOf("movie", "series") && Regex("live (?:tv|sports?|events?|cricket)|(?:sports?|cricket) live", RegexOption.IGNORE_CASE).containsMatchIn(name))
+    private fun JSONObject.httpImage(vararg keys: String): String? =
+        keys.firstNotNullOfOrNull { key -> string(key)?.takeIf { it.toHttpUrlOrNull() != null } }
+
+    private fun JSONObject.catalogueItems(): JSONArray? =
+        optJSONArray("metas")?.takeIf { it.length() > 0 } ?: optJSONArray("metasDetailed")
+
+    suspend fun channels(manifestUrl: String): List<Channel> = withContext(Dispatchers.IO) {
+        val output = LinkedHashMap<String, Channel>()
+        withTimeoutOrNull(CATALOGUE_IMPORT_TIMEOUT_MS) { collectChannels(manifestUrl, output) }
+        output.values.toList()
     }
 
-    suspend fun channels(manifestUrl: String, index: Int): List<Channel> = withContext(Dispatchers.IO) {
-        val manifest = json(base(manifestUrl))
+    private suspend fun collectChannels(manifestUrl: String, output: MutableMap<String, Channel>) {
+        val manifest = searchManifest(manifestUrl)
         val addonName = manifest.string("name") ?: "Nuvio addon"
-        val output = LinkedHashMap<String, Channel>()
+        val provider = providerKey(manifestUrl)
+        var requests = 0
         for (catalogue in manifest.optJSONArray("catalogs").objects().take(24)) {
             val type = catalogue.string("type") ?: continue
             val id = catalogue.string("id") ?: continue
             val name = catalogue.string("name") ?: id
-            if (!isLive(type, name) && !(type == "other" && isLive(type, "$name $addonName"))) continue
+            if (!AddonLiveCatalogue.acceptsCatalogue(type, name, addonName)) continue
             val extras = catalogue.optJSONArray("extra").objects().toList()
             if (extras.any { it.optBoolean("isRequired") && it.string("name") !in setOf("skip", "date") }) continue
             val requiredDate = extras.any { it.string("name") == "date" && it.optBoolean("isRequired") }
@@ -90,43 +118,46 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
                 catalogue.optJSONArray("extraSupported")?.toString()?.contains("\"skip\"") == true
             var skip = 0
             for (page in 0 until (if (canPage) 10 else 1)) {
-                if (output.size >= MAX_CHANNELS) return@withContext output.values.toList()
+                if (output.size >= MAX_CHANNELS || requests >= MAX_CATALOGUE_REQUESTS) return
+                requests++
                 val extra = listOfNotNull(date, if (page > 0 || extras.any { it.string("name") == "skip" && it.optBoolean("isRequired") }) "skip=$skip" else null).joinToString("&").ifBlank { null }
                 val endpoint = resource(manifestUrl, "catalog", type, id, extra)
-                val items = try { json(endpoint).optJSONArray("metas") }
+                val items = try { json(endpoint).catalogueItems() }
                     catch (e: Exception) { if (e is CancellationException) throw e; null } ?: break
                 if (items.length() == 0) break
                 val before = output.size
+                val group = if (SPORTS.containsMatchIn("$type $name")) "Sports" else name
                 for (meta in items.objects()) {
                     val metaId = meta.string("id") ?: continue
                     val title = meta.string("name") ?: continue
                     val mediaType = meta.string("type") ?: type
-                    val key = "addon:${providerKey(manifestUrl)}:${encode(mediaType)}:${encode(metaId)}"
+                    if (!AddonLiveCatalogue.acceptsItem(type, mediaType, title)) continue
+                    val key = "addon:$provider:${encode(mediaType)}:${encode(metaId)}"
                     output.putIfAbsent(key, Channel(
                         id = ChannelId(key), name = title, streamUrl = key,
-                        logoUrl = meta.string("logo") ?: meta.string("poster"),
-                        group = if (Regex("sport|cricket", RegexOption.IGNORE_CASE).containsMatchIn("$type $name")) "Sports" else name,
+                        logoUrl = meta.httpImage("logo", "poster"),
+                        group = group,
                     ))
                     if (output.size >= MAX_CHANNELS) break
                 }
                 skip += items.length()
-                if (output.size == before || items.length() < 100) break
+                if (output.size == before) break
             }
         }
-        output.values.toList()
     }
 
     suspend fun search(manifestUrl: String, index: Int, query: String, deepFallback: Boolean = true, mediaKind: String? = null, cacheManifest: Boolean = false): List<Channel> = withContext(Dispatchers.IO) {
         val manifest = if (cacheManifest) searchManifest(manifestUrl) else json(base(manifestUrl))
         val addonName = manifest.string("name") ?: "Addon ${index + 1}"
+        val provider = providerKey(manifestUrl)
         val output = LinkedHashMap<String, Channel>()
         for (catalogue in manifest.optJSONArray("catalogs").objects().take(24)) {
             val type = catalogue.string("type") ?: continue
             val id = catalogue.string("id") ?: continue
             val name = catalogue.string("name") ?: id
             if (mediaKind == null) {
-                if (!isLive(type, name) && !isLive(type, "$name $addonName")) continue
-            } else if (type != mediaKind || isLive(type, name)) continue
+                if (!AddonLiveCatalogue.acceptsCatalogue(type, name, addonName)) continue
+            } else if (type != mediaKind || AddonLiveCatalogue.acceptsCatalogue(type, name)) continue
             val extras = catalogue.optJSONArray("extra").objects().toList()
             val canSearch = extras.any { it.string("name") == "search" } || catalogue.optJSONArray("extraSupported")?.toString()?.contains("\"search\"") == true
             if (query.isNotBlank() && !canSearch) continue
@@ -135,19 +166,20 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
             val filters = mutableListOf<String>().apply { if (query.isNotBlank()) add("search=$query") }
             if (extras.any { it.string("name") == "date" && it.optBoolean("isRequired") }) filters += "date=${LocalDate.now()}"
             if (extras.any { it.string("name") == "skip" && it.optBoolean("isRequired") }) filters += "skip=0"
-            val items = try { json(resource(manifestUrl, "catalog", type, id, filters.joinToString("&").takeIf { it.isNotEmpty() })).optJSONArray("metas") }
+            val items = try { json(resource(manifestUrl, "catalog", type, id, filters.joinToString("&").takeIf { it.isNotEmpty() })).catalogueItems() }
                 catch (e: Exception) { if (e is CancellationException) throw e; null }
             for (meta in items.objects()) {
                 val metaId = meta.string("id") ?: continue
                 val title = meta.string("name") ?: continue
                 val mediaType = meta.string("type") ?: type
-                val key = "addon:${providerKey(manifestUrl)}:${encode(mediaType)}:${encode(metaId)}"
-                output.putIfAbsent(key, Channel(ChannelId(key), title, key, meta.string("logo") ?: meta.string("poster"), addonName))
+                if (mediaKind == null && !AddonLiveCatalogue.acceptsItem(type, mediaType, title)) continue
+                val key = "addon:$provider:${encode(mediaType)}:${encode(metaId)}"
+                output.putIfAbsent(key, Channel(ChannelId(key), title, key, meta.httpImage("logo", "poster"), addonName))
                 if (output.size >= 100) return@withContext output.values.toList()
             }
         }
         if (mediaKind == null && deepFallback && output.isEmpty() && query.isNotBlank()) {
-            channels(manifestUrl, index).filter { it.name.contains(query, ignoreCase = true) }.take(100).map { it.copy(group = addonName) }
+            channels(manifestUrl).filter { it.name.contains(query, ignoreCase = true) }.take(100).map { it.copy(group = addonName) }
         } else output.values.toList()
     }
 
@@ -163,7 +195,7 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
             val title = v.string("title") ?: v.string("name") ?: id
             val label = if (season >= 0 && episode >= 0) "S$season E$episode · $title" else title
             val key = "addon:${parts[1]}:${parts[2]}:${encode(id)}"
-            Triple(season, episode, Channel(ChannelId(key), label, key, v.string("thumbnail"), meta.string("name")))
+            Triple(season, episode, Channel(ChannelId(key), label, key, v.httpImage("thumbnail"), meta.string("name")))
         }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }.toList()
     }
 
@@ -209,7 +241,7 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         val manifest = manifests.getOrNull(key.toIntOrNull() ?: -1) ?: manifests.firstOrNull { providerKey(it) == key } ?: return@withContext emptyList()
         val type = decode(parts[2])
         val id = decode(parts[3])
-        if (alternate && !supportsStream(json(base(manifest)), type, id)) return@withContext emptyList()
+        if (alternate && !supportsStream(searchManifest(manifest), type, id)) return@withContext emptyList()
         val direct = try { json(resource(manifest, "stream", type, id)).optJSONArray("streams").options() }
             catch (e: Exception) { if (e is CancellationException) throw e; emptyList() }
         if (direct.isNotEmpty() || alternate || !allowMetadataFallback) return@withContext direct
@@ -241,5 +273,8 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
     private companion object {
         const val MAX_JSON_BYTES = 4L * 1024 * 1024
         const val MAX_CHANNELS = 600
+        const val MAX_CATALOGUE_REQUESTS = 32
+        const val CATALOGUE_IMPORT_TIMEOUT_MS = 12_000L
+        val SPORTS = Regex("sport|cricket", RegexOption.IGNORE_CASE)
     }
 }
