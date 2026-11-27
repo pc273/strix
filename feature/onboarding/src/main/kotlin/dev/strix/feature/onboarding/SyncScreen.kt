@@ -65,7 +65,7 @@ class SyncViewModel @Inject constructor(private val sync: ConfigSync) : ViewMode
                 }
             }
         }
-        try { s.start(); server = s; link = "http://$ip:${s.listeningPort}/#${SyncCrypto.hex(key)}"; message = "Open Strix Mobile > Sync TV and scan this QR. Expires in 5 minutes." }
+        try { s.start(); server = s; link = "http://$ip:${s.listeningPort}/#${SyncCrypto.hex(key)}"; message = "Open Sync TV in Strix Live Mobile and scan this QR. Expires in 5 minutes." }
         catch (_: Exception) { s.stop(); message = "Could not start pairing"; return }
         expiry = viewModelScope.launch { delay(5 * 60_000); if (!used.get()) { stop(); link = ""; if (!used.get()) message = "Pairing expired. Go back and retry." } }
     }

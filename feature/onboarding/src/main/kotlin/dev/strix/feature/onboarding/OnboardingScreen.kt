@@ -1,20 +1,35 @@
 package dev.strix.feature.onboarding
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -22,13 +37,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.focus.TvTextField
 
 /**
- * Onboarding screen: shows a QR the phone scans to open the credential form served by
- * the TV. The embedded server is started here and stopped on dispose, so it costs
- * nothing once onboarding is over.
+ * The TV can accept source links directly or start one of the phone setup flows.
  */
 @Composable
 fun OnboardingScreen(
@@ -39,19 +54,62 @@ fun OnboardingScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { viewModel.start() }
+    var playlists by remember { mutableStateOf("") }
+    var addons by remember { mutableStateOf("") }
     DisposableEffect(Unit) { onDispose { viewModel.stop() } }
     LaunchedEffect(state.phase) {
         if (state.phase == OnboardingPhase.Done) onDone()
     }
+    val canReturnToChoices = state.phase in setOf(OnboardingPhase.EnterLinks, OnboardingPhase.Starting, OnboardingPhase.WaitingForPhone, OnboardingPhase.Error)
+    BackHandler(enabled = canReturnToChoices, onBack = viewModel::chooseSetup)
 
     Column(
         modifier = modifier.fillMaxSize().padding(48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (onSync != null) androidx.tv.material3.Button(onClick = onSync) { Text("Pair Strix Mobile") }
         when (state.phase) {
+            OnboardingPhase.Choose -> {
+                val first = remember { FocusRequester() }
+                LaunchedEffect(Unit) { first.requestFocus() }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.onboarding_setup_title), color = StrixPalette.OnBackground, fontSize = 28.sp)
+                    Text(stringResource(R.string.onboarding_setup_subtitle), color = StrixPalette.Muted)
+                    Button(onClick = viewModel::enterLinks, modifier = Modifier.focusRequester(first)) {
+                        Text(stringResource(R.string.onboarding_enter_links))
+                    }
+                    if (onSync != null) Button(onClick = onSync) { Text(stringResource(R.string.onboarding_mobile_sync)) }
+                    Button(onClick = viewModel::start) { Text(stringResource(R.string.onboarding_browser_setup)) }
+                }
+            }
+
+            OnboardingPhase.EnterLinks -> {
+                val first = remember { FocusRequester() }
+                val importFocus = remember { FocusRequester() }
+                val backFocus = remember { FocusRequester() }
+                val canImport = playlists.isNotBlank() || addons.isNotBlank()
+                LaunchedEffect(Unit) { first.requestFocus() }
+                Column(
+                    modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.onboarding_enter_links), color = StrixPalette.OnBackground, fontSize = 26.sp)
+                    Text(stringResource(R.string.onboarding_links_help), color = StrixPalette.Muted)
+                    SourceLinkField(stringResource(R.string.onboarding_playlist_urls), playlists, { playlists = it }, Modifier.focusRequester(first))
+                    SourceLinkField(
+                        stringResource(R.string.onboarding_addon_urls), addons, { addons = it },
+                        Modifier.focusProperties { down = if (canImport) importFocus else backFocus },
+                    )
+                    state.messageRes?.let { Text(stringResource(it), color = StrixPalette.Error) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { viewModel.submitLinks(playlists, addons) }, enabled = canImport, modifier = Modifier.focusRequester(importFocus)) {
+                            Text(stringResource(R.string.onboarding_connect))
+                        }
+                        Button(onClick = viewModel::chooseSetup, modifier = Modifier.focusRequester(backFocus)) { Text(stringResource(R.string.onboarding_choose_setup)) }
+                    }
+                }
+            }
+
             OnboardingPhase.Starting ->
                 Text(
                     text = stringResource(R.string.onboarding_starting),
@@ -77,7 +135,7 @@ fun OnboardingScreen(
                         contentDescription = stringResource(R.string.onboarding_qr_cd),
                         modifier =
                             Modifier
-                                .size(280.dp)
+                                .size(220.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.White)
                                 .padding(12.dp),
@@ -90,6 +148,9 @@ fun OnboardingScreen(
                         fontSize = 13.sp,
                         modifier = Modifier.padding(top = 24.dp),
                     )
+                }
+                Button(onClick = viewModel::chooseSetup, modifier = Modifier.padding(top = 12.dp)) {
+                    Text(stringResource(R.string.onboarding_choose_setup))
                 }
             }
 
@@ -113,7 +174,28 @@ fun OnboardingScreen(
                     state.messageRes?.let { stringResource(it) }
                         ?: stringResource(R.string.onboarding_error_generic)
                 Text(text = text, color = StrixPalette.Error, fontSize = 18.sp)
+                Button(onClick = viewModel::chooseSetup, modifier = Modifier.padding(top = 12.dp)) {
+                    Text(stringResource(R.string.onboarding_choose_setup))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SourceLinkField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = StrixPalette.OnBackground)
+        TvTextField(
+            value = value,
+            onValueChange = onChange,
+            modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .background(StrixPalette.BackgroundElevated, shape)
+                .border(if (focused) 2.dp else 1.dp, if (focused) StrixPalette.Primary else StrixPalette.Muted, shape)
+                .padding(12.dp),
+            maxLines = 2,
+        )
     }
 }

@@ -258,6 +258,8 @@ jobs:
 
           def setup_strix():
               tree=dump(); url=None
+              if any(label(n) == 'Use phone browser' for n in labels(tree)):
+                  key('KEYCODE_DPAD_DOWN','KEYCODE_DPAD_DOWN','KEYCODE_DPAD_CENTER'); tree=dump()
               for _ in range(15):
                   for node in labels(tree):
                       m=re.search(r'http://([0-9.]+):(\d+)/\?t=([A-Za-z0-9_=-]+)',label(node))

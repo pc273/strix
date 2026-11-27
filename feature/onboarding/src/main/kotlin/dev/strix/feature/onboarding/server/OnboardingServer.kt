@@ -43,12 +43,16 @@ class OnboardingServer(
     private fun handlePost(httpSession: IHTTPSession): Response {
         val size = httpSession.headers["content-length"]?.toLongOrNull()
         if (size == null || size !in 1L..MAX_FORM_BYTES) return text(Response.Status.BAD_REQUEST, "Invalid setup payload.")
+        val contentType = httpSession.headers["content-type"]?.substringBefore(';')?.trim()
+        if (!FORM_CONTENT_TYPE.equals(contentType, ignoreCase = true)) {
+            return text(Response.Status.BAD_REQUEST, "Expected a setup form.")
+        }
         val body = HashMap<String, String>()
         httpSession.parseBody(body)
         val params = httpSession.parms
 
         val token = params["t"]
-        if (token == null || !pairing.consume(token)) {
+        if (token == null || !pairing.isValid(token)) {
             return text(Response.Status.FORBIDDEN, "Invalid, expired, or already-used pairing link.")
         }
 
@@ -56,6 +60,7 @@ class OnboardingServer(
             parseSource(params)
                 ?: return text(Response.Status.BAD_REQUEST, "Missing or invalid credentials.")
 
+        if (!pairing.consume(token)) return text(Response.Status.FORBIDDEN, "Pairing link is no longer valid.")
         onCredentials(source)
         return text(Response.Status.OK, "Connected. You can return to your TV.")
     }
@@ -114,5 +119,6 @@ class OnboardingServer(
         const val EPHEMERAL_PORT = 0
         const val MAX_FORM_BYTES = 512L * 1024
         const val MIME_HTML = "text/html"
+        const val FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
     }
 }

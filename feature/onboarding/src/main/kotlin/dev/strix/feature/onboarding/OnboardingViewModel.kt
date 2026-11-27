@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.strix.core.common.result.StrixResult
+import dev.strix.core.data.sync.ConfigSync
 import dev.strix.core.domain.epg.EpgRepository
 import dev.strix.core.domain.onboarding.CredentialReceiver
 import dev.strix.core.domain.repository.ChannelRepository
@@ -16,12 +17,16 @@ import dev.strix.feature.onboarding.qr.QrGenerator
 import dev.strix.feature.onboarding.server.OnboardingServer
 import dev.strix.feature.onboarding.token.OnboardingSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import javax.inject.Inject
 
 /**
@@ -40,57 +45,94 @@ class OnboardingViewModel
     ) : ViewModel() {
         private val session = OnboardingSession()
         private var server: OnboardingServer? = null
+        private var pairingJob: Job? = null
 
         private val mutableUiState = MutableStateFlow(OnboardingUiState())
         val uiState: StateFlow<OnboardingUiState> = mutableUiState.asStateFlow()
 
         fun start() {
-            if (server != null) return
-            viewModelScope.launch(Dispatchers.IO) {
-                val ip = LocalAddressFinder.siteLocalIpv4()
+            if (server != null || pairingJob?.isActive == true) return
+            mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.Starting)
+            pairingJob = viewModelScope.launch {
+                val ip = withContext(Dispatchers.IO) { LocalAddressFinder.siteLocalIpv4() }
                 if (ip == null) {
                     fail(R.string.onboarding_error_no_network)
                     return@launch
                 }
-                val html =
-                    runCatching {
+                val html = try {
+                    withContext(Dispatchers.IO) {
                         context.assets
                             .open(ASSET_FORM)
                             .bufferedReader()
                             .use { it.readText() }
-                    }.getOrElse {
-                        fail(R.string.onboarding_error_form)
-                        return@launch
                     }
+                } catch (e: CancellationException) { throw e }
+                catch (_: java.io.IOException) {
+                    fail(R.string.onboarding_error_form)
+                    return@launch
+                }
 
                 val token = session.issue()
                 val httpServer = OnboardingServer(ip, session, html, ::onCredentials)
-                runCatching { httpServer.start() }.onFailure {
+                val ready = try {
+                    withContext(Dispatchers.IO) {
+                        httpServer.start()
+                        val url = "http://$ip:${httpServer.listeningPort}/?t=${token.value}"
+                        OnboardingUiState(OnboardingPhase.WaitingForPhone, url, QrGenerator.encode(url))
+                    }
+                } catch (e: CancellationException) {
+                    httpServer.stop()
+                    throw e
+                } catch (_: Exception) {
+                    httpServer.stop()
                     fail(R.string.onboarding_error_server)
                     return@launch
                 }
                 server = httpServer
-
-                val url = "http://$ip:${httpServer.listeningPort}/?t=${token.value}"
-                mutableUiState.value =
-                    OnboardingUiState(
-                        phase = OnboardingPhase.WaitingForPhone,
-                        pairingUrl = url,
-                        qrCode = QrGenerator.encode(url),
-                    )
+                mutableUiState.value = ready
+                delay(PAIRING_TTL_MS)
+                if (mutableUiState.value.phase == OnboardingPhase.WaitingForPhone) {
+                    stop()
+                    fail(R.string.onboarding_pairing_expired)
+                }
             }
         }
 
+        fun chooseSetup() {
+            stop()
+            mutableUiState.value = OnboardingUiState()
+        }
+
+        fun enterLinks() {
+            stop()
+            mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.EnterLinks)
+        }
+
+        fun submitLinks(playlists: String, addons: String) {
+            if (mutableUiState.value.phase != OnboardingPhase.EnterLinks) return
+            fun urls(text: String) = JSONArray(text.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList())
+            val source = runCatching {
+                ConfigSync.parseSource(JSONObject().put("type", "combined").put("playlists", urls(playlists)).put("addons", urls(addons)))
+            }.getOrElse { fail(R.string.onboarding_error_links, OnboardingPhase.EnterLinks); return }
+            onCredentials(source, direct = true)
+        }
+
         /** Called from the server thread when the phone submits credentials. */
-        private fun onCredentials(source: StreamSourceConfig) {
+        private fun onCredentials(source: StreamSourceConfig) = onCredentials(source, direct = false)
+
+        private fun onCredentials(source: StreamSourceConfig, direct: Boolean) {
             viewModelScope.launch {
-                mutableUiState.update { it.copy(phase = OnboardingPhase.Importing, messageRes = null) }
+                val failurePhase = if (direct) OnboardingPhase.EnterLinks else OnboardingPhase.Error
+                val expected = if (direct) OnboardingPhase.EnterLinks else OnboardingPhase.WaitingForPhone
+                if (mutableUiState.value.phase != expected) return@launch
+                mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.Importing)
                 when (val refreshed = channelRepository.refreshFrom(source)) {
-                    is StrixResult.Failure -> fail(R.string.onboarding_error_load)
+                    is StrixResult.Failure -> fail(R.string.onboarding_error_load, failurePhase)
                     is StrixResult.Success -> {
                         when (credentialReceiver.receive(source)) {
                             is StrixResult.Failure -> {
-                                fail(R.string.onboarding_error_save)
+                                stop()
+                                fail(R.string.onboarding_error_save, failurePhase)
                                 return@launch
                             }
                             is StrixResult.Success -> Unit
@@ -113,6 +155,8 @@ class OnboardingViewModel
         }
 
         fun stop() {
+            pairingJob?.cancel()
+            pairingJob = null
             server?.stop()
             server = null
         }
@@ -123,12 +167,14 @@ class OnboardingViewModel
 
         private fun fail(
             @StringRes messageRes: Int,
+            phase: OnboardingPhase = OnboardingPhase.Error,
         ) {
-            mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.Error, messageRes = messageRes)
+            mutableUiState.value = OnboardingUiState(phase = phase, messageRes = messageRes)
         }
 
         private companion object {
             const val ASSET_FORM = "onboarding.html"
+            const val PAIRING_TTL_MS = 5 * 60_000L
             const val EPG_INGEST_DELAY_MS = 8_000L
         }
     }

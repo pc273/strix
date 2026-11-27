@@ -5,7 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 
 /** Phases of the onboarding flow. */
-enum class OnboardingPhase { Starting, WaitingForPhone, Importing, Done, Error }
+enum class OnboardingPhase { Choose, EnterLinks, Starting, WaitingForPhone, Importing, Done, Error }
 
 /**
  * Immutable MVI state for the onboarding screen.
@@ -16,7 +16,7 @@ enum class OnboardingPhase { Starting, WaitingForPhone, Importing, Done, Error }
  */
 @Immutable
 data class OnboardingUiState(
-    val phase: OnboardingPhase = OnboardingPhase.Starting,
+    val phase: OnboardingPhase = OnboardingPhase.Choose,
     val pairingUrl: String? = null,
     val qrCode: ImageBitmap? = null,
     @StringRes val messageRes: Int? = null,

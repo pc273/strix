@@ -2,7 +2,19 @@
 <resources>
     <string name="onboarding_starting">Starting…</string>
     <string name="onboarding_scan_title">Scan to connect</string>
-    <string name="onboarding_scan_subtitle">Open your phone\'s camera, scan this code, then enter your IPTV credentials.</string>
+    <string name="onboarding_scan_subtitle">Scan with your phone camera to enter your sources in a browser.</string>
+    <string name="onboarding_setup_title">Set up your sources</string>
+    <string name="onboarding_setup_subtitle">Connect IPTV playlists or compatible live addons.</string>
+    <string name="onboarding_enter_links">Enter links on TV</string>
+    <string name="onboarding_mobile_sync">Sync from Strix Live Mobile</string>
+    <string name="onboarding_browser_setup">Use phone browser</string>
+    <string name="onboarding_choose_setup">Back to setup options</string>
+    <string name="onboarding_links_help">Enter at least one link. Use a new line for each additional link.</string>
+    <string name="onboarding_playlist_urls">IPTV playlist URLs (M3U)</string>
+    <string name="onboarding_addon_urls">Addon URLs (manifest.json)</string>
+    <string name="onboarding_connect">Import channels</string>
+    <string name="onboarding_error_links">Check the links. Use HTTP or HTTPS and make sure addon links end in /manifest.json.</string>
+    <string name="onboarding_pairing_expired">This pairing code has expired. Return to setup to create a new one.</string>
     <string name="onboarding_qr_cd">Pairing QR code</string>
     <string name="onboarding_importing">Importing channels…</string>
     <string name="onboarding_done">Done.</string>
@@ -11,7 +23,7 @@
     <string name="onboarding_error_form">Couldn\'t load the onboarding form.</string>
     <string name="onboarding_error_server">Couldn\'t start the pairing server.</string>
     <string name="onboarding_error_save">Couldn\'t save your credentials.</string>
-    <string name="onboarding_error_load">Saved, but couldn\'t load the channels.</string>
+    <string name="onboarding_error_load">Couldn\'t load channels. Check your sources and try again.</string>
 
     <plurals name="onboarding_imported">
         <item quantity="one">%1$d channel imported.</item>

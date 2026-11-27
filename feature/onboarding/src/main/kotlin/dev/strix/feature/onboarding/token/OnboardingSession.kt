@@ -22,6 +22,7 @@ class OnboardingSession(
     private var consumed = false
 
     /** Issues (or re-issues) the token, resetting the consumed flag. */
+    @Synchronized
     fun issue(): OnboardingToken {
         val issued = OnboardingToken(value = generator(), expiresAtMs = now() + ttlMs)
         token = issued
@@ -30,12 +31,14 @@ class OnboardingSession(
     }
 
     /** True if [candidate] matches the live, unexpired, unconsumed token. */
+    @Synchronized
     fun isValid(candidate: String): Boolean {
         val current = token ?: return false
         return !consumed && now() <= current.expiresAtMs && candidate == current.value
     }
 
     /** Validates and burns the token (single-use). Returns false if invalid. */
+    @Synchronized
     fun consume(candidate: String): Boolean {
         if (!isValid(candidate)) return false
         consumed = true
