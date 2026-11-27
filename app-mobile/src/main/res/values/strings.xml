@@ -2,4 +2,8 @@
     <string name="app_name">Strix Live Mobile</string>
     <item name="backup_password" type="id" />
     <item name="backup_confirm_password" type="id" />
+    <plurals name="channel_count">
+        <item quantity="one">%1$d channel</item>
+        <item quantity="other">%1$d channels</item>
+    </plurals>
 </resources>

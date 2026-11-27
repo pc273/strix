@@ -7,8 +7,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.ui.AspectRatioFrameLayout
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.MotionEvent
@@ -89,7 +91,7 @@ class MainActivity : ComponentActivity() {
     private var page = "home"
     private var backAction: () -> Unit = { home() }
     private fun goBack() {
-        if (busy && page in listOf("settings", "pair")) return
+        if (busy && page in listOf("settings", "configuration", "pair")) return
         if (busy) cancelTask()
         if(page == "home" && !fromGroups) finish() else backAction()
     }
@@ -131,9 +133,14 @@ class MainActivity : ComponentActivity() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSearch>?) = size > 32
     }
     private fun cancelTask() { operation++; job?.cancel(); job = null; busy = false }
-    private val accent = Color.rgb(177, 158, 255)
-    private val surface = Color.rgb(19, 19, 23)
-    private val muted = Color.rgb(161, 161, 170)
+    private val accent = 0xFFC6B8FF.toInt()
+    private val contentBackground = 0xFF100F16.toInt()
+    private val surface = 0xFF1B1924.toInt()
+    private val selectedSurface = 0xFF30274A.toInt()
+    private val outline = 0xFF353143.toInt()
+    private val ink = 0xFFF4F1FA.toInt()
+    private val muted = 0xFFB0A9BF.toInt()
+    private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val uiPrefs by lazy { getSharedPreferences("mobile_ui", MODE_PRIVATE) }
     private var homeQuery = ""
     private var fromGroups = false
@@ -148,7 +155,8 @@ class MainActivity : ComponentActivity() {
         ColorStateList.valueOf(0x30FFFFFF), rounded(color, radius), rounded(Color.WHITE, radius))
     private fun styleButton(b: Button, primary: Boolean = false) = b.apply {
         isAllCaps = false; textSize = 14f; minHeight = dp(44); minimumHeight = dp(44)
-        setTextColor(if(primary) Color.BLACK else Color.WHITE)
+        typeface = mediumTypeface
+        setTextColor(if(primary) contentBackground else ink)
         background = touchBackground(if(primary) accent else surface)
         setPadding(dp(12),dp(8),dp(12),dp(8))
     }
@@ -166,11 +174,40 @@ class MainActivity : ComponentActivity() {
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
         view.clearFocus()
     }
+
+    private fun section(parent: LinearLayout, title: String) {
+        parent.addView(TextView(this).apply {
+            text = title
+            textSize = 14f
+            typeface = mediumTypeface
+            setTextColor(accent)
+            setPadding(dp(2), dp(18), dp(2), dp(8))
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
+    }
+
+    private fun settingsLink(parent: LinearLayout, title: String, detail: String? = null, action: () -> Unit) {
+        parent.addView(Button(this).apply {
+            styleButton(this)
+            text = if (detail == null) title else android.text.SpannableString("$title\n$detail").apply {
+                val detailStart = title.length + 1
+                setSpan(android.text.style.ForegroundColorSpan(muted), detailStart, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.RelativeSizeSpan(.84f), detailStart, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            textSize = 16f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(muted)
+            compoundDrawablePadding = dp(12)
+            setOnClickListener { if (!busy) action() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+    }
     private fun showChannels(list: ListView, channels: List<Channel>, move: ((String,String) -> Unit)? = null,
         selected: Set<String>? = null, onOptions: ((Channel) -> Unit)? = null, discoveryCounts: Map<String, Int> = emptyMap(), click: (Channel) -> Unit) {
         val favourites = prefs.favourites.toHashSet()
         val sources = prefs.sourceGroups.values.flatMap { ids -> ids.map { it to ids.size } }.toMap()
-        list.divider = android.graphics.drawable.ColorDrawable(0xFF202024.toInt()); list.dividerHeight = dp(1)
+        list.divider = android.graphics.drawable.ColorDrawable(contentBackground); list.dividerHeight = dp(4)
         list.adapter = object : BaseAdapter() {
             override fun getCount() = channels.size
             override fun getItem(position: Int) = channels[position]
@@ -178,13 +215,21 @@ class MainActivity : ComponentActivity() {
             override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
                 val row = recycled as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(4),dp(7),dp(4),dp(7)); minimumHeight = dp(76)
+                    setPadding(dp(3),dp(6),dp(3),dp(6)); minimumHeight = dp(62)
+                    background = RippleDrawable(
+                        ColorStateList.valueOf(0x30FFFFFF),
+                        StateListDrawable().apply {
+                            addState(intArrayOf(android.R.attr.state_activated), rounded(selectedSurface, 12))
+                            addState(intArrayOf(), rounded(surface, 12))
+                        },
+                        rounded(Color.WHITE, 12),
+                    )
                     descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                    addView(TextView(this@MainActivity).apply { gravity=Gravity.CENTER; textSize=12f; setTextColor(muted) }, LinearLayout.LayoutParams(dp(34),-2))
-                    addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER; background=rounded(surface,10); setPadding(dp(5),dp(5),dp(5),dp(5)) }, LinearLayout.LayoutParams(dp(54),dp(54)))
+                    addView(TextView(this@MainActivity).apply { gravity=Gravity.CENTER; textSize=11f; typeface=Typeface.MONOSPACE; setTextColor(muted) }, LinearLayout.LayoutParams(dp(38),-2))
+                    addView(ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER; background=rounded(selectedSurface,10); setPadding(dp(5),dp(5),dp(5),dp(5)) }, LinearLayout.LayoutParams(dp(44),dp(44)))
                     addView(LinearLayout(this@MainActivity).apply {
                         orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,dp(6),0)
-                        addView(TextView(this@MainActivity).apply { textSize=16f; setTextColor(Color.WHITE); maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+                        addView(TextView(this@MainActivity).apply { textSize=16f; typeface=mediumTypeface; setTextColor(ink); maxLines=2; ellipsize=TextUtils.TruncateAt.END })
                         addView(TextView(this@MainActivity).apply { textSize=12f; setTextColor(muted); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END; setPadding(0,dp(4),0,0) })
                     }, LinearLayout.LayoutParams(0,-2,1f))
                     addView(TextView(this@MainActivity).apply { text="⋮"; textSize=26f; gravity=Gravity.CENTER; setTextColor(accent); isFocusable=false; contentDescription="Channel options" }, LinearLayout.LayoutParams(dp(44),dp(48)))
@@ -192,14 +237,14 @@ class MainActivity : ComponentActivity() {
                 }
                 val c = prefs.numbered(getItem(position))
                 val checked = selected?.contains(c.id.value) == true
-                row.background = touchBackground(if(checked) 0xFF241C3B.toInt() else Color.BLACK, 8)
+                row.isActivated = checked
                 (row.getChildAt(0) as TextView).apply {
                     text = if(selected != null) if(checked) "✓" else "○" else c.remoteNumber.takeIf{it>0}?.toString().orEmpty()
                     setTextColor(if(checked) accent else muted); contentDescription=if(selected!=null) if(checked) "Selected" else "Not selected" else null
                 }
                 (row.getChildAt(1) as ImageView).load(c.logoUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }) {
                     placeholder(R.drawable.ic_channel); error(R.drawable.ic_channel); fallback(R.drawable.ic_channel)
-                    size(dp(54),dp(54))
+                    size(dp(44),dp(44))
                 }
                 val text = row.getChildAt(2) as LinearLayout
                 (text.getChildAt(0) as TextView).text = (if(c.id.value in favourites) "★ " else "") + c.label
@@ -207,8 +252,9 @@ class MainActivity : ComponentActivity() {
                 (text.getChildAt(1) as TextView).apply {
                     this.text = listOfNotNull(
                         "$count sources".takeIf { count > 1 },
-                        c.group?.takeIf{it.isNotBlank()} ?: c.qualityLabel ?: "Live TV".takeIf{!c.streamUrl.startsWith("addon:")}
+                        c.group?.takeIf{it.isNotBlank()} ?: c.qualityLabel
                     ).joinToString(" · ")
+                    visibility = if (this.text.isEmpty()) View.GONE else View.VISIBLE
                     setCompoundDrawablesRelativeWithIntrinsicBounds(if(count > 1) R.drawable.ic_source_stack else 0, 0, 0, 0)
                     compoundDrawablePadding = dp(4)
                 }
@@ -245,8 +291,10 @@ class MainActivity : ComponentActivity() {
         list.onItemLongClickListener=if(onOptions!=null && selected==null) AdapterView.OnItemLongClickListener{_,_,pos,_->onOptions(channels[pos]);true} else null
     }
     private suspend fun groupChannels(ids: List<String>): List<Channel> {
-        val library = prefs.library.associateBy { it.id.value }
-        return ids.mapNotNull { library[it] ?: repository.channelById(ChannelId(it)) }
+        val library = withContext(Dispatchers.IO) { prefs.library.associateBy { it.id } }
+        val requested = ids.map(::ChannelId)
+        val imported = repository.channelsByIds(requested.filterNot(library::containsKey))
+        return requested.mapNotNull { id -> library[id] ?: imported[id] }.distinctBy { it.id }
     }
     private fun saveAddon(c: Channel): Boolean {
         if (!c.id.value.startsWith("addon:")) return true
@@ -447,9 +495,9 @@ class MainActivity : ComponentActivity() {
     }
     private fun screen(name: String, title: String, scroll: Boolean = true): LinearLayout {
         cancelTask(); release(); if(page=="player" && name!="player")exitPlayerLayout(); page = name; backAction = { home() }
-        window.statusBarColor=Color.BLACK; window.navigationBarColor=Color.BLACK
+        window.statusBarColor=contentBackground; window.navigationBarColor=contentBackground
         window.decorView.systemUiVisibility=0
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12)); setBackgroundColor(Color.BLACK); isFocusableInTouchMode=true }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12)); setBackgroundColor(contentBackground); isFocusableInTouchMode=true }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -458,38 +506,65 @@ class MainActivity : ComponentActivity() {
         }
         ViewCompat.requestApplyInsets(root)
         val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(0,0,0,dp(12)) }
-        if(name=="home" && !fromGroups) header.addView(ImageView(this).apply{setImageResource(R.drawable.ic_strix);contentDescription="Strix"},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(10)})
+        val topLevel = name in setOf("home", "addons", "groups", "settings") && !(name == "home" && fromGroups)
+        if (topLevel) header.addView(ImageView(this).apply { setImageResource(R.drawable.ic_strix); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(34),dp(34)).apply { marginEnd=dp(11) })
         else header.addView(styleButton(Button(this)).apply{text="‹";textSize=24f;contentDescription="Back";setOnClickListener{goBack()}},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginEnd=dp(10)})
-        header.addView(TextView(this).apply { text = title; textSize = 25f; setTextColor(Color.WHITE); setTypeface(null,android.graphics.Typeface.BOLD); maxLines=2 },LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(TextView(this).apply { text = title; textSize = 27f; setTextColor(ink); setTypeface(null,Typeface.BOLD); maxLines=2; ViewCompat.setAccessibilityHeading(this, true) },LinearLayout.LayoutParams(0,-2,1f))
         if(name=="home") header.addView(styleButton(Button(this)).apply{text="Sync TV";setOnClickListener{if(!busy)pairing()}},LinearLayout.LayoutParams(-2,-2))
         root.addView(header)
-        status = TextView(this).apply { setTextColor(muted); textSize = 13f; setPadding(0,0,0,dp(8)) }
+        status = TextView(this).apply { setTextColor(muted); textSize = 13f; setPadding(dp(2),0,dp(2),dp(10)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         root.addView(status)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (scroll) root.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1,0,1f)) else root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
         if(name in setOf("home","addons","groups","settings")) {
-            val nav=actionRow(root)
-            smallAction(nav,"Live TV",name=="home"){if(!busy || name=="addons"){fromGroups=false;home()}}
-            smallAction(nav,"Discover",name=="addons"){if(!busy || name=="addons")addonSearch()}
-            smallAction(nav,"Groups",name=="groups"){if(!busy || name=="addons")groups()}
-            smallAction(nav,"Settings",name=="settings"){if(!busy || name=="addons")settings()}
+            val nav = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = rounded(surface, 18)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+            root.addView(nav, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
+            navigationTab(nav, "Live TV", R.drawable.ic_nav_live, name=="home" && !fromGroups) { if(!busy || name=="addons"){fromGroups=false;home()} }
+            navigationTab(nav, "Discover", R.drawable.ic_nav_discover, name=="addons") { if(!busy || name=="addons")addonSearch() }
+            navigationTab(nav, "Groups", R.drawable.ic_nav_groups, name=="groups" || (name=="home" && fromGroups)) { if(!busy || name=="addons")groups() }
+            navigationTab(nav, "Settings", R.drawable.ic_nav_settings, name=="settings") { if(!busy || name=="addons")settings() }
         }
         root.requestFocus()
         return body
     }
-    private fun button(parent: LinearLayout, title: String, action: () -> Unit): Button = styleButton(Button(this)).apply {
+    private fun navigationTab(row: LinearLayout, title: String, icon: Int, selected: Boolean, action: () -> Unit) {
+        val tint = if (selected) accent else muted
+        row.addView(Button(this).apply {
+            text = title
+            textSize = 11f
+            typeface = mediumTypeface
+            isAllCaps = false
+            isSelected = selected
+            gravity = Gravity.CENTER
+            setTextColor(tint)
+            background = touchBackground(if (selected) selectedSurface else Color.TRANSPARENT, 14)
+            setPadding(dp(3), dp(7), dp(3), dp(7))
+            minimumHeight = dp(52)
+            minHeight = dp(52)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, icon, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(tint)
+            compoundDrawablePadding = dp(2)
+            setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    private fun button(parent: LinearLayout, title: String, primary: Boolean = false, action: () -> Unit): Button = styleButton(Button(this), primary).apply {
         text = title; setOnClickListener { if (!busy) action() }; parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4);bottomMargin=dp(4)})
     }
     private fun field(parent: LinearLayout, label: String, initial: String = "", secret: Boolean = false, multi: Boolean = false, showLabel: Boolean = !label.startsWith("Search")): EditText {
-        if(showLabel)parent.addView(TextView(this).apply { text = label; setTextColor(muted); textSize=13f; setPadding(0,dp(10),0,dp(4)) })
+        if (showLabel) parent.addView(TextView(this).apply { text = label; setTextColor(muted); textSize=13f; setPadding(0,dp(10),0,dp(4)) })
         return EditText(this).apply {
-            setText(initial); setTextColor(Color.WHITE); setHintTextColor(muted); textSize=16f
+            setText(initial); setTextColor(ink); setHintTextColor(muted); textSize=16f
             inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if (multi) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_CLASS_TEXT
-            setSingleLine(!multi); background=rounded(surface); setPadding(dp(14),dp(12),dp(14),dp(12)); hint=label
+            setSingleLine(!multi); background=rounded(surface).apply { setStroke(dp(1), outline) }; setPadding(dp(14),dp(12),dp(14),dp(12)); hint=label
             parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         }
     }
-    private fun toggle(parent: LinearLayout, title: String, initial: Boolean): CheckBox = CheckBox(this).apply { text = title; isChecked = initial; setTextColor(Color.WHITE); buttonTintList=ColorStateList.valueOf(accent); setPadding(0,dp(6),0,dp(6)); parent.addView(this) }
+    private fun toggle(parent: LinearLayout, title: String, initial: Boolean): CheckBox = CheckBox(this).apply { text = title; isChecked = initial; setTextColor(ink); buttonTintList=ColorStateList.valueOf(accent); setPadding(0,dp(6),0,dp(6)); parent.addView(this) }
     private fun task(message: String, block: suspend () -> Unit) {
         cancelTask(); val ticket = operation; busy = true; status.text = message
         job = lifecycleScope.launch {
@@ -498,15 +573,40 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun home() {
-        val body = screen("home", if(fromGroups)prefs.groups.firstOrNull{it.key==groupKey}?.name?:if(favouritesOnly)"Favourites"else "All channels" else "Strix", false)
+        data class Choice(val label: String, val key: String? = null, val favourites: Boolean = false)
+        val groups = prefs.groups
+        val visibility = prefs.homeListVisibility
+        val choices = buildList {
+            if (visibility.allChannels) add(Choice("All channels"))
+            if (visibility.favourites || (fromGroups && favouritesOnly)) add(Choice("Favourites", favourites = true))
+            groups.forEach { add(Choice(it.name, it.key)) }
+        }
+        val current = choices.firstOrNull { it.key == groupKey && it.favourites == favouritesOnly } ?: choices.firstOrNull()
+        if (current != null) {
+            if (current.key != groupKey || current.favourites != favouritesOnly) homeQuery = ""
+            groupKey = current.key
+            favouritesOnly = current.favourites
+        }
+        val body = screen("home", if (fromGroups) current?.label ?: "Channels" else "Live TV", false)
         if(fromGroups)backAction={fromGroups=false;groups()}
-        val groupBar = actionRow(body)
-        val choices = listOf("All channels","Favourites") + prefs.groups.map{it.name}
-        val spinner = Spinner(this); spinner.adapter = ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,choices)
-        spinner.backgroundTintList=ColorStateList.valueOf(accent); spinner.setPadding(dp(12),dp(8),dp(12),dp(8)); groupBar.addView(spinner,LinearLayout.LayoutParams(0,dp(48),1f))
-        groupBar.addView(styleButton(Button(this)).apply {text="Groups";setOnClickListener{if(!busy)groups()}},LinearLayout.LayoutParams(-2,dp(48)).apply{marginStart=dp(8)})
-        val currentGroup = prefs.groups.indexOfFirst { it.key == groupKey }; spinner.setSelection(if(currentGroup>=0) currentGroup+2 else if(favouritesOnly) 1 else 0)
-        val query = field(body,"Search saved channels",homeQuery).apply{imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH}
+        if (current == null) {
+            status.text = "Show a home list in Settings or create a group."
+            return
+        }
+        val groupBar = actionRow(body).apply { background = rounded(surface) }
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices.map { it.label })
+            backgroundTintList = ColorStateList.valueOf(accent)
+            setPadding(dp(10), 0, dp(10), 0)
+            contentDescription = "Channel list"
+            setSelection(choices.indexOf(current))
+        }
+        groupBar.addView(spinner, LinearLayout.LayoutParams(-1, dp(44)))
+        val searchRow = actionRow(body)
+        val query = field(searchRow, "Search channels", homeQuery).apply {
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+        }
         val controls=actionRow(body)
         val list = ListView(this); body.addView(list, LinearLayout.LayoutParams(-1,0,1f))
         var displayed = emptyList<Channel>()
@@ -533,10 +633,10 @@ class MainActivity : ComponentActivity() {
                 if(groupKey!=null || favouritesOnly)smallAction(controls,"Remove"){if(selected.isNotEmpty())AlertDialog.Builder(this).setMessage("Remove ${selected.size} selected channels from this group?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->if(addMembers(groupKey,displayed.filter{it.id.value in selected},true))load()}.show()}
                 smallAction(controls,"Done"){selecting=false;selected.clear();draw()}
             }else{
-                smallAction(controls,"Search"){hideKeyboard(query);load()}
-                smallAction(controls,"Select"){if(!busy){selecting=true;draw()}}
+                if (displayed.isNotEmpty()) smallAction(controls,"Select"){if(!busy){selecting=true;draw()}}
                 if(groupKey!=null || favouritesOnly)smallAction(controls,"+ Add channels",true){groupPicker(groupKey){home()}}
             }
+            controls.visibility = if (controls.childCount == 0) View.GONE else View.VISIBLE
             val saved=groupKey!=null || favouritesOnly
             val move:((String,String)->Unit)?=if(saved && query.text.isBlank() && !selecting) ::setOrder else null
             val options:((Channel)->Unit)?=if(selecting)null else {c -> if(!busy)channelOptions(c,{home()},{load()})}
@@ -554,9 +654,18 @@ class MainActivity : ComponentActivity() {
                 displayed=if(chosen!=null || favouritesOnly)groupChannels(chosen?.ids ?: prefs.favourites).filter{q.isBlank() || it.label.contains(q,true)}
                     else (repository.observeChannels(q.takeIf{it.isNotBlank()}).first()+prefs.library.filter{q.isBlank() || it.label.contains(q,true)}).distinctBy{it.id}
                 draw()
-                status.text=if(credentials.current()==null)"No sources yet · add a playlist in Settings or Sync TV" else if(displayed.isEmpty())"No channels here · use Discover or select All channels" else "${displayed.size} channels"+if((chosen!=null || favouritesOnly)&&q.isBlank())" · drag ≡ to reorder" else ""
+                status.text = when {
+                    credentials.current() == null -> "Add a source in Settings or sync with your TV."
+                    displayed.isEmpty() -> "No channels in this list."
+                    else -> resources.getQuantityString(R.plurals.channel_count, displayed.size, displayed.size) +
+                        if ((chosen != null || favouritesOnly) && q.isBlank()) " · drag ≡ to reorder" else ""
+                }
             }
         }
+        searchRow.addView(styleButton(Button(this)).apply {
+            text = "Search"
+            setOnClickListener { hideKeyboard(query); load() }
+        }, LinearLayout.LayoutParams(-2, dp(46)).apply { marginStart = dp(8) })
         query.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){hideKeyboard(query);load();true}else false}
         query.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
@@ -566,8 +675,8 @@ class MainActivity : ComponentActivity() {
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
             override fun onNothingSelected(parent:AdapterView<*>?)=Unit
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,pos:Int,id:Long){
-                val key=prefs.groups.getOrNull(pos-2)?.key;val fav=pos==1
-                if(key!=groupKey || fav!=favouritesOnly){groupKey=key;favouritesOnly=fav;homeQuery="";query.setText("");load()}
+                val choice = choices[pos]
+                if(choice.key!=groupKey || choice.favourites!=favouritesOnly){groupKey=choice.key;favouritesOnly=choice.favourites;homeQuery="";query.setText("");load()}
             }
         }
         load()
@@ -595,21 +704,56 @@ class MainActivity : ComponentActivity() {
         }.show()
     }
     private fun settings() {
-        val body = screen("settings", "Sources and preferences")
-        body.addView(TextView(this).apply { text = "Strix Mobile · v${packageManager.getPackageInfo(packageName, 0).versionName}"; setTextColor(muted); textSize=13f })
+        val body = screen("settings", "Settings")
+        section(body, "Sources and playback")
+        settingsLink(body, "Configuration", "Playlists, addons, programme guide and TV startup") { configuration() }
+        settingsLink(body, "Manage addons") { manageAddons() }
+        section(body, "Home lists")
+        val visible = prefs.homeListVisibility
+        toggle(body, "Show All channels", visible.allChannels).setOnCheckedChangeListener { _, checked ->
+            prefs.homeListVisibility = prefs.homeListVisibility.copy(allChannels = checked)
+        }
+        toggle(body, "Show Favourites", visible.favourites).setOnCheckedChangeListener { _, checked ->
+            prefs.homeListVisibility = prefs.homeListVisibility.copy(favourites = checked)
+        }
+        section(body, "Channel numbers and storage")
+        settingsLink(body, "Import existing playlist channel numbers") { task("Importing existing numbers…") {
+            val oldNumbers = prefs.channelNumbers
+            val next = ChannelNumbers.importExisting(oldNumbers, repository.observeChannels().first())
+            prefs.channelNumbers = next
+            status.text = "Imported ${next.size-oldNumbers.size} numbers. Sync to TV to apply."
+        } }
+        settingsLink(body, "Backup / restore configuration", "Encrypted settings files") { backups() }
+        settingsLink(body, "Storage management") { storage() }
+        body.addView(TextView(this).apply {
+            text = "${getString(R.string.app_name)} · v${packageManager.getPackageInfo(packageName, 0).versionName}"
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(dp(2), dp(20), dp(2), dp(8))
+        })
+    }
+
+    private fun configuration() {
+        val body = screen("configuration", "Configuration")
+        backAction = { settings() }
         task("Loading settings…") {
             val old = credentials.current()
+            section(body, "IPTV and addons")
             val playlists = field(body,"M3U playlist URLs (one per line)", when(old){ is StreamSourceConfig.M3u -> old.url; is StreamSourceConfig.Combined -> old.playlistUrls.joinToString("\n"); else -> "" },multi=true)
             val manifests = field(body,"Stremio live addon manifest URLs (one per line)",(old as? StreamSourceConfig.Combined)?.addonUrls.orEmpty().joinToString("\n"),multi=true)
             val host = field(body,"Xtream host (alternative to M3U/addons)",(old as? StreamSourceConfig.Xtream)?.host.orEmpty())
             val user = field(body,"Xtream username",(old as? StreamSourceConfig.Xtream)?.username.orEmpty(),true)
             val pass = field(body,"Xtream password",(old as? StreamSourceConfig.Xtream)?.password.orEmpty(),true)
+            section(body, "Programme guide")
             val epgUrl = field(body,"XMLTV EPG URL",prefs.epgUrl)
+            button(body,"Refresh saved programme guide") { task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" } }
+            section(body, "TV startup and playback")
             val full = toggle(body,"TV direct fullscreen startup",prefs.startupFullscreen)
             startupControls(body, includeFullscreen=false) { }
             val cycle = toggle(body,"TV cycle navigation",prefs.cycle)
             val auto = toggle(body,"Auto-play first compatible stream",prefs.autoStream)
-            button(body,"Save configuration") { task("Saving and importing if needed…") {
+            toggle(body,"Prefer last working source on this device",prefs.preferLastWorking).setOnCheckedChangeListener{_,checked->prefs.preferLastWorking=checked}
+            button(body,"Save configuration", primary = true) { task("Saving and importing if needed…") {
                 fun lines(edit: EditText) = edit.text.toString().lines().map(String::trim).filter(String::isNotEmpty)
                 val source = if (host.text.isNotBlank()) {
                     require(lines(playlists).isEmpty() && lines(manifests).isEmpty())
@@ -626,17 +770,6 @@ class MainActivity : ComponentActivity() {
                 prefs.epgUrl = e; prefs.startupFullscreen = full.isChecked; prefs.cycle = cycle.isChecked; prefs.autoStream = auto.isChecked
                 status.text = "Saved. Use Sync TV to send settings."
             } }
-            button(body,"Manage addons") { manageAddons() }
-            toggle(body,"Prefer last working source on this device",prefs.preferLastWorking).setOnCheckedChangeListener{_,checked->prefs.preferLastWorking=checked}
-            button(body,"Import existing playlist channel numbers") { task("Importing existing numbers…") {
-                val oldNumbers = prefs.channelNumbers
-                val next = ChannelNumbers.importExisting(oldNumbers, repository.observeChannels().first())
-                prefs.channelNumbers = next
-                status.text = "Imported ${next.size-oldNumbers.size} numbers; ${next.size} saved. Sync to TV."
-            } }
-            button(body,"Backup / restore configuration") { backups() }
-            button(body,"Storage management") { storage() }
-            button(body,"Refresh EPG") { task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" } }
             status.text = "Changes are local until you sync."
         }
     }
@@ -665,7 +798,7 @@ class MainActivity : ComponentActivity() {
         task("Checking storage…") { summary() }
     }
     private fun pairing() {
-        val body = screen("pair", "Sync with Strix TV")
+        val body = screen("pair", "Sync with Strix Live TV")
         val link = field(body,"Paste full QR link (including #key)",secret=true)
         qrField = link
         button(body,"Scan TV QR") { try { camera.launch(com.journeyapps.barcodescanner.ScanOptions().apply { setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE); setPrompt("Point at the TV pairing QR"); setBeepEnabled(false); setOrientationLocked(false) }) } catch (_: Exception) { status.text = "Camera unavailable. Use Lens or choose QR image." } }

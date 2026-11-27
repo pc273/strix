@@ -1,10 +1,10 @@
 <resources>
     <style name="StrixMobileTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#000000</item>
-        <item name="android:colorBackground">#000000</item>
-        <item name="android:colorAccent">#B19EFF</item>
-        <item name="android:statusBarColor">#000000</item>
-        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#100F16</item>
+        <item name="android:colorBackground">#100F16</item>
+        <item name="android:colorAccent">#C6B8FF</item>
+        <item name="android:statusBarColor">#100F16</item>
+        <item name="android:navigationBarColor">#100F16</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
