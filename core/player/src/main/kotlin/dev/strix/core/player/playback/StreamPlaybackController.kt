@@ -15,13 +15,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Single-player live playback, bounded recovery and per-channel lazy stream resolution. Main thread only. */
 @UnstableApi
 class StreamPlaybackController(
     val player: ExoPlayer,
     private val scope: CoroutineScope,
-    private val mediaSource: (PlaybackOption) -> MediaSource,
+    private val mediaSource: (PlaybackOption, Boolean) -> MediaSource,
     private val unavailableTimeoutMs: Long = 15_000L,
 ) {
     enum class Picture { Connecting, Playing, Unavailable }
@@ -50,6 +51,7 @@ class StreamPlaybackController(
     private var targetBufferMs = 10_000L
     private var lastProgress = SystemClock.elapsedRealtime()
     private var lastPosition = 0L
+    private var reachedReady = false
     private var speed = 1f
     private var slowTicks = 0L
 
@@ -58,6 +60,7 @@ class StreamPlaybackController(
             if (active == null || recovering) return
             when (state) {
                 Player.STATE_READY -> {
+                    reachedReady = true
                     mutablePicture.value = Picture.Playing
                     lastProgress = SystemClock.elapsedRealtime()
                     lastPosition = player.currentPosition
@@ -78,9 +81,13 @@ class StreamPlaybackController(
         override fun onPlayerError(error: PlaybackException) { recover() }
     }
 
-    private val watchdog: Job
+    private var watchdog: Job? = null
     init {
         player.addListener(listener)
+    }
+
+    private fun startWatchdog() {
+        if (watchdog?.isActive == true || active == null || !activeApp || !wantsPlayback) return
         watchdog = scope.launch {
             while (true) {
                 delay(1000)
@@ -102,7 +109,8 @@ class StreamPlaybackController(
                     val next = if (!maySlow) 1f else if (buffered < targetBufferMs - 1500) 0.96f else if (buffered >= targetBufferMs) 1f else speed
                     applySpeed(next)
                 }
-                if (now - lastProgress > unavailableTimeoutMs) recover()
+                val stallLimit = if (!reachedReady && hasAlternatives()) minOf(unavailableTimeoutMs, STARTUP_FALLBACK_MS) else unavailableTimeoutMs
+                if (now - lastProgress > stallLimit) recover()
             }
         }
     }
@@ -122,8 +130,12 @@ class StreamPlaybackController(
         references: suspend () -> List<String>,
         resolve: suspend (String) -> List<PlaybackOption>,
         onWorking: ((String) -> Unit)? = null,
+        explicitTune: Boolean = false,
     ) {
-        if (requestKey == key) return
+        if (requestKey == key) {
+            if (explicitTune && (mutablePicture.value == Picture.Unavailable || !wantsPlayback)) togglePlayPause()
+            return
+        }
         key = requestKey
         referenceProvider = references
         resolver = resolve
@@ -136,6 +148,7 @@ class StreamPlaybackController(
     private fun restart() {
         val id = ++generation
         job?.cancel()
+        stopWatchdog()
         active = null
         recovering = true
         player.stop()
@@ -172,7 +185,7 @@ class StreamPlaybackController(
             if (refIndex >= refs.size) { unavailable(); return }
             val ref = refs[refIndex++]
             activeReference = ref
-            val resolved = try { resolver?.invoke(ref).orEmpty() }
+            val resolved = try { withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolver?.invoke(ref) }.orEmpty() }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { emptyList() }
             if (id != generation) return
@@ -181,21 +194,25 @@ class StreamPlaybackController(
         }
     }
 
+    private fun hasAlternatives(): Boolean = optionIndex < options.size || refIndex < refs.size
+
     private fun start(candidate: PlaybackOption): Boolean {
         active = null
         player.stop()
         applySpeed(1f)
         slowTicks = 0
         return try {
-            player.setMediaSource(mediaSource(candidate))
+            player.setMediaSource(mediaSource(candidate, hasAlternatives()))
             active = candidate
             retryCount = 0
             recovering = false
             lastProgress = SystemClock.elapsedRealtime()
             lastPosition = 0L
+            reachedReady = false
             mutablePicture.value = Picture.Connecting
             player.playWhenReady = wantsPlayback && activeApp
             player.prepare()
+            startWatchdog()
             true
         } catch (e: Exception) {
             active = null
@@ -208,13 +225,14 @@ class StreamPlaybackController(
         val failed = active ?: return
         if (recovering) return
         recovering = true
+        stopWatchdog()
         val id = generation
         job?.cancel()
         job = scope.launch {
             // Exit the listener callback before mutating the player again.
             delay(100)
             if (id != generation) return@launch
-            if (retryCount == 0 && key?.startsWith("addon:") != true) {
+            if (retryCount == 0 && refs.size == 1 && activeReference?.startsWith("addon:") == false) {
                 val ok = start(failed)
                 retryCount = 1
                 if (ok) return@launch
@@ -228,6 +246,7 @@ class StreamPlaybackController(
 
     private fun unavailable() {
         active = null
+        stopWatchdog()
         recovering = false
         player.stop()
         applySpeed(1f)
@@ -238,23 +257,41 @@ class StreamPlaybackController(
         if (speed != value) { speed = value; player.setPlaybackSpeed(value) }
     }
 
+    private fun stopWatchdog() {
+        watchdog?.cancel()
+        watchdog = null
+    }
+
     fun togglePlayPause() {
         if (mutablePicture.value == Picture.Unavailable) { retry(); return }
         wantsPlayback = !wantsPlayback
         lastProgress = SystemClock.elapsedRealtime()
         player.playWhenReady = wantsPlayback && activeApp
+        if (wantsPlayback) startWatchdog() else stopWatchdog()
     }
-    fun pause() { activeApp = false; player.pause() }
+    fun pause() {
+        activeApp = false
+        stopWatchdog()
+        player.pause()
+    }
     fun resume() {
         activeApp = true
         lastProgress = SystemClock.elapsedRealtime()
         if (active != null && wantsPlayback) player.play()
+        startWatchdog()
     }
     fun stop() {
         generation++
         job?.cancel()
+        stopWatchdog()
         key = null
         active = null
+        refs = emptyList()
+        options = emptyList()
+        tried.clear()
+        referenceProvider = null
+        resolver = null
+        onWorkingReference = null
         player.stop()
         applySpeed(1f)
         mutablePicture.value = Picture.Connecting
@@ -262,8 +299,13 @@ class StreamPlaybackController(
     fun release() {
         generation++
         job?.cancel()
-        watchdog.cancel()
+        stopWatchdog()
         player.removeListener(listener)
         player.release()
+    }
+
+    private companion object {
+        const val RESOLVE_TIMEOUT_MS = 12_000L
+        const val STARTUP_FALLBACK_MS = 8_000L
     }
 }

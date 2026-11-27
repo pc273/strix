@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.strix.core.player.config.AbrConfig
 import dev.strix.core.player.config.TvBufferConfig
@@ -39,7 +40,7 @@ interface StrixPlayerFactory {
      */
     fun createPreview(): ExoPlayer
 
-    fun mediaSource(option: PlaybackOption): MediaSource
+    fun mediaSource(option: PlaybackOption, fastFallback: Boolean = false): MediaSource
 }
 
 @UnstableApi
@@ -64,15 +65,18 @@ class DefaultStrixPlayerFactory
         }
 
         private val dataSourceFactory by lazy { OkHttpDataSource.Factory(streamingClient) }
+        private val fastFallbackPolicy = DefaultLoadErrorHandlingPolicy(1)
 
-        override fun mediaSource(option: PlaybackOption): MediaSource {
+        override fun mediaSource(option: PlaybackOption, fastFallback: Boolean): MediaSource {
             val factory = if (option.headers.isEmpty()) dataSourceFactory else
                 OkHttpDataSource.Factory(streamingClient).setDefaultRequestProperties(option.headers)
             val item = MediaItem.Builder().setUri(option.url)
                 .setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                     .setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
             option.mimeType?.let { item.setMimeType(it) }
-            return DefaultMediaSourceFactory(factory).createMediaSource(item.build())
+            val sourceFactory = DefaultMediaSourceFactory(factory)
+            if (fastFallback) sourceFactory.setLoadErrorHandlingPolicy(fastFallbackPolicy)
+            return sourceFactory.createMediaSource(item.build())
         }
 
         override fun create(): ExoPlayer = build(bufferConfig)

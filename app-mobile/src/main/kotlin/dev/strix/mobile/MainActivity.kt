@@ -1140,7 +1140,19 @@ class MainActivity : ComponentActivity() {
     }
     private fun savePosition(){ val id=vodId ?: return; val p=player ?: return; if(p.playbackState != Player.STATE_ENDED && p.currentPosition>0) history.edit().putLong(id,p.currentPosition).apply() }
     private fun release(){val dialog=streamPickerDialog;streamPickerDialog=null;dialog?.dismiss();streamJob?.cancel();streamJob=null;controlsHideJob?.cancel();controlsHideJob=null;savePosition();pictureJob?.cancel();pictureJob=null;val live=liveController;if(live!=null)live.release() else player?.release();liveController=null;player=null;vodId=null}
-    override fun onStop(){super.onStop();savePosition();if(liveController!=null)liveController?.pause() else player?.pause()}
-    override fun onStart(){super.onStart();liveController?.resume()}
+    private var resumePlayer = false
+    override fun onStop() {
+        super.onStop()
+        savePosition()
+        val live = liveController
+        resumePlayer = live == null && player?.playWhenReady == true
+        if (live != null) live.pause() else player?.pause()
+    }
+    override fun onStart() {
+        super.onStart()
+        liveController?.resume()
+        if (resumePlayer) player?.play()
+        resumePlayer = false
+    }
     override fun onDestroy(){backupPassword?.fill('\u0000');backupPassword=null;job?.cancel();release();super.onDestroy()}
 }
