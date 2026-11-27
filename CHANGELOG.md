@@ -1,5 +1,14 @@
 # Strix changelog
 
+## 0.7.6 — Unified Sources
+
+- Normalize channel names and catalogue prefixes.
+- Treat HD and FHD as equivalent.
+- Preserve language and other resolution differences.
+- Fix merging of combined sources.
+- Add manual source and stream selection.
+- Retain lazy playback and existing APK signing.
+
 ## 0.7.5 — V7.5
 
 - Sign both official release APKs using a persistent repository-managed key; verify both APK signing certificates against a pinned SHA-256 fingerprint before publication.
