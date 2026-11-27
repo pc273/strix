@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -71,6 +73,8 @@ fun FullscreenPlayerScene(
     player: ExoPlayer,
     expanded: Boolean,
     hasPreview: Boolean,
+    previewHasVideo: Boolean,
+    menuOpen: Boolean,
     picture: Picture,
     channel: Channel?,
     epg: NowNext?,
@@ -92,11 +96,11 @@ fun FullscreenPlayerScene(
 
     var overlayVisible by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
-    var okDown by remember { mutableStateOf(false) }
+    var okDownTime by remember { mutableLongStateOf(-1L) }
 
     // Show the overlay when opening fullscreen; clear it when leaving.
     LaunchedEffect(expanded) {
-        okDown = false
+        okDownTime = -1L
         overlayVisible = expanded
         if (expanded) interaction++
     }
@@ -123,7 +127,7 @@ fun FullscreenPlayerScene(
 
     // Feedback while there is no picture in fullscreen: a spinner, or a clear message
     // once the channel is declared unavailable — never an endless spinner.
-    if (expanded && picture != Picture.Playing) {
+    if (expanded && !menuOpen && picture != Picture.Playing) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (picture == Picture.Unavailable) {
                 Text(
@@ -147,12 +151,12 @@ fun FullscreenPlayerScene(
             origin = origin,
             full = full,
             progress = progress,
-            visible = picture == Picture.Playing,
+            visible = !menuOpen && (expanded || previewHasVideo) && picture == Picture.Playing,
         )
     }
 
     // Fullscreen input + overlay.
-    if (expanded) {
+    if (expanded && !menuOpen) {
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         val current = channel
         Box(
@@ -160,14 +164,16 @@ fun FullscreenPlayerScene(
                 Modifier
                     .fillMaxSize()
                     .focusRequester(focus)
+                    .onFocusChanged { if (!it.isFocused) okDownTime = -1L }
                     .focusable()
                     .onKeyEvent { event ->
                         if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
-                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) okDown = true
-                            if (event.type == KeyEventType.KeyUp && okDown) {
-                                okDown = false
-                                val native = event.nativeKeyEvent
-                                if (!native.isCanceled) {
+                            val native = event.nativeKeyEvent
+                            if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) okDownTime = native.downTime
+                            if (event.type == KeyEventType.KeyUp) {
+                                val matchesDown = okDownTime == native.downTime
+                                okDownTime = -1L
+                                if (matchesDown && !native.isCanceled) {
                                     if (native.eventTime - native.downTime >= 500L) onOptions()
                                     else { onToggle(); overlayVisible = true; interaction++ }
                                 }
@@ -251,6 +257,8 @@ private fun FloatingPlayer(
                     setPlayer(player)
                 }
             },
+            onReset = null,
+            onRelease = { it.player = null },
             update = { it.setPlayer(player) },
         )
     }

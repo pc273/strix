@@ -1,18 +1,19 @@
 package dev.strix.feature.channels
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
@@ -22,13 +23,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.focus.focusRing
+import dev.strix.core.designsystem.focus.TvTextField
 import dev.strix.core.model.Channel
 import dev.strix.feature.channels.components.GlassButton
 
@@ -79,6 +83,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings(); if (page == "Storage") { storageConfirm = ""; maintenance() } }
     LaunchedEffect(Unit) { if (openStreams) selected?.let { vm.loadStreams(it) } }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
+    val homeLists by vm.homeListVisibility.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
     val choices by vm.streamChoices.collectAsStateWithLifecycle()
@@ -100,41 +105,61 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
         else if (page in listOf("Groups", "Number", "Merge", "Manage sources")) { page = "Channel"; mergeTarget = null }
         else if (page == "Streams") page = if (selected != null) "Channel" else "Menu"
         else if (page == "Channel") { page = channelParent; selected = null }
+        else if (page == "Storage" || page == "Manage addons") page = "Settings"
         else page = "Menu"
     }
     fun choose(channel: Channel) { channelParent = page; selected = channel; page = "Channel" }
     fun play(channel: Channel) { if (auto) { vm.playAuto(channel); onPlay() } else { selected = channel; page = "Streams"; vm.loadStreams(channel) } }
     BackHandler { goBack() }
     LaunchedEffect(page) { runCatching { back.requestFocus() } }
-    Column(Modifier.fillMaxSize().background(StrixPalette.Background).padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(
+        Modifier.fillMaxSize().background(StrixPalette.Background).padding(horizontal = 40.dp, vertical = 28.dp)
+            .wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val title = when (page) {
+                "Addons" -> "Discover live TV"
+                "Channel" -> "Channel options"
+                "Storage" -> "Storage management"
+                "Streams" -> if (sourceSelected) "Streams" else "Playback sources"
+                else -> page
+            }
+            Text(title, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = 30.sp, fontWeight = FontWeight.Bold)
             GlassButton("Back", { goBack() }, Modifier.focusRequester(back))
-            Text(page, color = StrixPalette.OnBackground, fontSize = 24.sp)
         }
         when (page) {
             "Menu" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { GlassButton("Settings", { page = "Settings" }) }
-                item { GlassButton("Storage management", { page = "Storage" }) }
-                item { GlassButton("Discover live TV", { page = "Addons" }) }
-                item { GlassButton("Manage addons", { page = "Manage addons" }) }
-                item { GlassButton("Library (${library.size})", { page = "Library" }) }
-                item { GlassButton("Current channel options", { vm.focused()?.let { choose(it) } }) }
-                item { GlassButton("Playback sources for current channel", { vm.focused()?.let { selected = it; page = "Streams"; vm.loadStreams(it) } }) }
-                item { GlassButton("TV guide", onGuide) }
-                item { GlassButton("Refresh IPTV", { vm.refreshCurrent(); onClose() }) }
-                item { GlassButton("Pair mobile / Sync", onSync) }
-                item { GlassButton("Change source", onSource) }
+                item { TvMenuRow("TV guide", onGuide) }
+                item { TvMenuRow("Discover live TV", { page = "Addons" }) }
+                item { TvMenuRow("Library (${library.size})", { page = "Library" }) }
+                vm.focused()?.let { channel -> item { TvMenuRow("Channel options", { choose(channel) }) } }
+                item { TvMenuRow("Settings", { page = "Settings" }) }
             }
-            "Settings" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Text("Strix TV · v${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", color = StrixPalette.Muted) }
-                item { GlassButton("Direct fullscreen startup: ${if (fullscreen) "On" else "Off"}", { fullscreen = !fullscreen; vm.preferences.startupFullscreen = fullscreen }) }
-                item { GlassButton("Start in favourites: ${if (startFav) "On" else "Off"}", { startFav = !startFav; vm.preferences.startFavourites = startFav }) }
-                item { GlassButton("Cycle channel navigation: ${if (cycle) "On" else "Off"}", { vm.setCycle(!cycle) }) }
-                item { GlassButton("Auto-play first working addon stream: ${if (auto) "On" else "Off"}", { auto = !auto; vm.preferences.autoStream = auto }) }
-                item { GlassButton("Prefer last working source: ${if (lastWorking) "On" else "Off"}", { lastWorking = !lastWorking; vm.preferences.preferLastWorking = lastWorking }) }
-                item { Text("Custom XMLTV EPG URL (XML or GZIP)", color = StrixPalette.OnBackground) }
-                item { MenuField(epg, { epg = it }, { hideKeyboard() }) }
-                item { GlassButton("Save and refresh EPG", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
+            "Settings" -> {
+                val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                    item { TvSettingsHeading("Playback") }
+                    item { TvMenuRow("Direct fullscreen startup", { fullscreen = !fullscreen; vm.preferences.startupFullscreen = fullscreen }, fullscreen) }
+                    item { TvMenuRow("Start in favourites", { startFav = !startFav; vm.preferences.startFavourites = startFav }, startFav) }
+                    item { TvMenuRow("Cycle channel navigation", { vm.setCycle(!cycle) }, cycle) }
+                    item { TvMenuRow("Auto-play first working addon stream", { auto = !auto; vm.preferences.autoStream = auto }, auto) }
+                    item { TvMenuRow("Prefer last working source", { lastWorking = !lastWorking; vm.preferences.preferLastWorking = lastWorking }, lastWorking) }
+                    item { TvSettingsHeading("Home lists") }
+                    item { TvMenuRow("Show All channels", { vm.setHomeListVisibility(homeLists.copy(allChannels = !homeLists.allChannels)) }, homeLists.allChannels) }
+                    item { TvMenuRow("Show Favourites", { vm.setHomeListVisibility(homeLists.copy(favourites = !homeLists.favourites)) }, homeLists.favourites) }
+                    item { TvSettingsHeading("Programme guide") }
+                    item { Text("Custom XMLTV URL", color = StrixPalette.OnBackground) }
+                    item { MenuField(epg, { epg = it }, { hideKeyboard() }) }
+                    item { GlassButton("Save and refresh EPG", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
+                    item { TvSettingsHeading("Sources and storage") }
+                    item { TvMenuRow("Change sources", onSource) }
+                    item { TvMenuRow("Manage addons", { page = "Manage addons" }) }
+                    item { TvMenuRow("Refresh channels", { vm.refreshCurrent(); onClose() }) }
+                    item { TvMenuRow("Pair and sync with phone", onSync) }
+                    item { TvMenuRow("Storage management", { page = "Storage" }) }
+                    item { Text("Strix Live TV · v$version", color = StrixPalette.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
+                }
             }
             "Storage" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Text(if (storageBusy) "Working…" else storageText, color = StrixPalette.OnBackground) }
@@ -158,6 +183,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 }
             }
             "Manage addons" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (installed.isEmpty()) item { Text("No addons configured. Add a manifest under Change sources.", color = StrixPalette.Muted) }
                 items(installed, key = { it.first }) { (key, label) ->
                     GlassButton("$label: ${if (key in disabled) "Disabled" else "Enabled"}", {
                         vm.setAddonEnabled(key, key in disabled); disabled = vm.preferences.disabledAddons
@@ -254,6 +280,52 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
 }
 
 @Composable
+private fun TvSettingsHeading(label: String) {
+    Text(label, color = StrixPalette.Primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+}
+
+@Composable
+private fun TvMenuRow(label: String, onClick: () -> Unit, checked: Boolean? = null) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = StrixPalette.Surface,
+            focusedContainerColor = StrixPalette.SurfaceVariant,
+            pressedContainerColor = StrixPalette.SurfaceVariant,
+        ),
+        modifier = Modifier.fillMaxWidth().focusRing(width = 2.dp, cornerRadius = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp).padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(label, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = 16.sp)
+            if (checked != null) {
+                Text(if (checked) "On" else "Off", color = if (checked) StrixPalette.Primary else StrixPalette.Muted, fontSize = 14.sp)
+            } else {
+                Canvas(Modifier.size(12.dp)) {
+                    val start = Offset(size.width * .32f, 0f)
+                    val middle = Offset(size.width * .72f, size.height * .5f)
+                    val end = Offset(start.x, size.height)
+                    drawLine(StrixPalette.Muted, start, middle, 1.5.dp.toPx())
+                    drawLine(StrixPalette.Muted, middle, end, 1.5.dp.toPx())
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MenuField(value: String, onChange: (String) -> Unit, onDone: () -> Unit) {
-    BasicTextField(value, onChange, singleLine = true, textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = 16.sp), cursorBrush = SolidColor(StrixPalette.OnBackground), modifier = Modifier.fillMaxWidth().background(StrixPalette.BackgroundElevated).padding(12.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onDone() }))
+    val shape = RoundedCornerShape(10.dp)
+    TvTextField(
+        value,
+        onChange,
+        modifier = Modifier.fillMaxWidth().focusRing(width = 2.dp, cornerRadius = 10.dp)
+            .background(StrixPalette.BackgroundElevated, shape).border(1.dp, StrixPalette.Border, shape).padding(12.dp),
+        onDone = onDone,
+    )
 }

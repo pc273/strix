@@ -87,11 +87,11 @@ fun ChannelsHeader(
                     .onFocusChanged { onSearchFocusChanged(it.isFocused) },
         )
         } else {
-            GlassButton(query.ifBlank { "Search channels" }, onStartSearch, Modifier.weight(1f).focusRequester(searchFocus).focusProperties { right = menuFocus }.onPreviewKeyEvent { event ->
+            GlassButton("← ${query.ifBlank { stringResource(R.string.channels_search_hint) }}", onStartSearch, Modifier.weight(1f).focusRequester(searchFocus).focusProperties { right = menuFocus }.onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) { onBrowseDown(); true } else false
             })
         }
-        GlassButton(label = "Menu", onClick = onMenu, modifier = Modifier.focusRequester(menuFocus).focusProperties { if (!editing) left = searchFocus })
+        GlassButton(label = "Menu →", onClick = onMenu, modifier = Modifier.focusRequester(menuFocus).focusProperties { if (!editing) left = searchFocus })
     }
 }
 

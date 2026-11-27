@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -18,7 +20,6 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.focus.focusRing
-import dev.strix.core.designsystem.glass.glass
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.feature.channels.R
 
@@ -32,20 +33,29 @@ fun CategoryRail(
     selected: String?,
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    showAll: Boolean = true,
+    activeFocus: FocusRequester? = null,
 ) {
+    val activeCategory = selected ?: if (!showAll) categories.firstOrNull() else null
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier.fillMaxWidth().padding(top = 18.dp),
     ) {
-        item {
+        if (showAll) item {
             CategoryChip(
                 label = stringResource(R.string.channels_category_all),
                 selected = selected == null,
                 onClick = { onSelect(null) },
+                modifier = if (activeCategory == null && activeFocus != null) Modifier.focusRequester(activeFocus) else Modifier,
             )
         }
         items(categories) { category ->
-            CategoryChip(label = category, selected = selected == category, onClick = { onSelect(category) })
+            CategoryChip(
+                label = category,
+                selected = selected == category,
+                onClick = { onSelect(category) },
+                modifier = if (category == activeCategory && activeFocus != null) Modifier.focusRequester(activeFocus) else Modifier,
+            )
         }
     }
 }
@@ -55,18 +65,19 @@ private fun CategoryChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = transparentSurfaceColors(),
-        modifier = Modifier.focusRing(cornerRadius = 20.dp),
+        modifier = modifier.focusRing(cornerRadius = 20.dp),
     ) {
         val fill =
             if (selected) {
                 Modifier.background(StrixPalette.Primary, RoundedCornerShape(20.dp))
             } else {
-                Modifier.glass(RoundedCornerShape(20.dp))
+                Modifier.background(StrixPalette.Surface, RoundedCornerShape(20.dp))
             }
         Box(modifier = fill.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(

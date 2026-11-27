@@ -8,6 +8,8 @@
     <string name="channels_refresh">Refresh</string>
     <string name="channels_loading">Loading…</string>
     <string name="channels_empty">No channels. Change the source to import some.</string>
+    <string name="channels_empty_group">No channels in this list.</string>
+    <string name="channels_no_home_list">Choose a category or show a channel list in Settings.</string>
     <string name="channels_no_programme">No programme info</string>
     <string name="channels_up_next">Next · %1$s</string>
     <string name="channels_channel_unavailable">Channel unavailable</string>
