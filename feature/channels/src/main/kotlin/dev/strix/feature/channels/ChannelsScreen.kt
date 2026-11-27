@@ -112,27 +112,45 @@ fun ChannelsScreen(
     val density = LocalDensity.current
 
     var searchFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var channelMenu by remember { mutableStateOf(false) }
+    var menuRowId by remember { mutableStateOf<String?>(null) }
+    val menuRowFocus = remember { FocusRequester() }
+    var returnToMenu by remember { mutableStateOf(false) }
+    var returnToSearch by remember { mutableStateOf(false) }
+    val favouriteIds by viewModel.favourites.collectAsStateWithLifecycle()
+    val favouriteSet = remember(favouriteIds) { favouriteIds.toHashSet() }
     var slotRect by remember { mutableStateOf(Rect.Zero) }
     var rootWidth by remember { mutableIntStateOf(0) }
     var rootHeight by remember { mutableIntStateOf(0) }
     var initialFocusDone by remember { mutableStateOf(false) }
 
-    fun exitSearch(clear: Boolean = false) {
+    fun exitSearch(toSearch: Boolean = false) {
+        menuRowId = null
         keyboard?.hide()
         focusManager.clearFocus(force = true)
         searchFocused = false
-        if (clear) viewModel.clearSearch()
+        editing = false
+        returnToSearch = toSearch
         restoreFocus++
     }
-    BackHandler(enabled = searchFocused && !menu && mode == ScreenMode.Browsing) { exitSearch(true) }
+    BackHandler(enabled = editing && !menu && mode == ScreenMode.Browsing) { exitSearch(true) }
     LaunchedEffect(restoreFocus, channels?.itemCount, mode, menu) {
         if (restoreFocus > 0 && !menu && mode == ScreenMode.Browsing) {
+            if (returnToMenu || returnToSearch) {
+                val target = if (returnToMenu) menuFocus else searchFocus
+                if (runCatching { target.requestFocus() }.getOrDefault(false)) { returnToMenu = false; returnToSearch = false; restoreFocus = 0; return@LaunchedEffect }
+            }
+            if (menuRowId != null) {
+                if (runCatching { menuRowFocus.requestFocus() }.getOrDefault(false)) { restoreFocus = 0; return@LaunchedEffect }
+                menuRowId = null
+            }
             if (channels != null && channels.itemCount > 0) {
                 runCatching { listState.scrollToItem(0) }
                 delay(50)
-                if (runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                if (runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) { restoreFocus = 0; return@LaunchedEffect }
             }
-            runCatching { menuFocus.requestFocus() }
+            if (runCatching { searchFocus.requestFocus() }.getOrDefault(false)) restoreFocus = 0
         }
     }
     // Pause the player when leaving the app; resume on return (keeps preview audio).
@@ -195,9 +213,9 @@ fun ChannelsScreen(
                 // channel number; OK commits it, Back/Del edits it.
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || menu) return@onPreviewKeyEvent false
-                    if (searchFocused && (event.key == Key.Back || event.key == Key.Escape)) { exitSearch(true); return@onPreviewKeyEvent true }
-                    if (searchFocused && event.key == Key.DirectionDown) { exitSearch(); return@onPreviewKeyEvent true }
-                    if (searchFocused) return@onPreviewKeyEvent false
+                    if (editing && (event.key == Key.Back || event.key == Key.Escape)) { exitSearch(true); return@onPreviewKeyEvent true }
+                    if (editing && event.key == Key.DirectionDown) { exitSearch(); return@onPreviewKeyEvent true }
+                    if (editing) return@onPreviewKeyEvent false
                     val digit = event.key.digitChar()
                     when {
                         digit != null -> {
@@ -236,8 +254,9 @@ fun ChannelsScreen(
                 onRefresh = viewModel::refreshCurrent,
                 isRefreshing = state.isRefreshing,
                 menuFocus = menuFocus,
-                onMenu = { exitSearch(); streamMenu = false; menu = true },
+                onMenu = { if (editing) exitSearch(); menuRowId = null; returnToMenu = true; streamMenu = false; channelMenu = false; menu = true },
                 onSearchDone = { exitSearch() },
+                editing = editing, onStartSearch = { editing = true }, onBrowseDown = { exitSearch() },
             )
             if (categories.isNotEmpty()) {
                 CategoryRail(
@@ -292,6 +311,7 @@ fun ChannelsScreen(
                                     } else {
                                         val rowFocus =
                                             when {
+                                                channel.id.value == menuRowId -> menuRowFocus
                                                 channel.id.value == landing?.channelId -> landingFocus
                                                 index == 0 -> firstRowFocus
                                                 else -> null
@@ -299,6 +319,11 @@ fun ChannelsScreen(
                                         ChannelRow(
                                             channel = channel,
                                             sourceCount = sourceCounts[channel.id.value] ?: 1,
+                                            favourite = channel.id.value in favouriteSet,
+                                            onLongClick = { menuRowId = channel.id.value; channelMenu = true; streamMenu = false; menu = true },
+                                            modifier = if (index == 0) Modifier.onPreviewKeyEvent { event ->
+                                                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) { searchFocus.requestFocus(); true } else false
+                                            } else Modifier,
                                             focusRequester = rowFocus,
                                             onFocused = { viewModel.onIntent(ChannelsIntent.ChannelFocused(channel)) },
                                             onClick = { viewModel.openFullscreen(channel, index) },
@@ -338,10 +363,10 @@ fun ChannelsScreen(
             onBack = { viewModel.exitFullscreen(); if (landing == null) restoreFocus++ },
             onToggle = { viewModel.togglePlayPause() },
             onChannelStep = viewModel::cycleChannel,
-            onOptions = { if (viewModel.focused() != null) { streamMenu = true; menu = true } },
+            onOptions = { if (viewModel.focused() != null) { streamMenu = true; channelMenu = false; menu = true } },
         )
 
-        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menu = false }, onSync = { menu = false; onSync() }, openStreams = streamMenu)
+        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menuRowId = null; menu = false }, onSync = { menu = false; onSync() }, openStreams = streamMenu, openChannel = channelMenu)
         if (starting) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
         if (!menu) KeypadOverlay(input = keypadInput, tuning = keypadTuning)
     }

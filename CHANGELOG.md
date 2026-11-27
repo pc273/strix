@@ -1,5 +1,14 @@
 # Strix changelog
 
+## 0.7.7 — V7.7
+
+- Separate TV search browsing from keyboard editing and remove the redundant Done button.
+- Display a stack indicator and known source count for explicitly merged channels; mobile discovery also marks grouped matches without resolving streams.
+- Restore favourite stars on mobile and TV; add TV channel options for groups, remote numbers and explicit source merging.
+- Use a mobile-only live QR scanner and report actionable pairing and backup errors without exposing credentials.
+- Preserve release signing and backup encryption format.
+
+
 ## 0.7.6 — Unified Sources
 
 - Normalize channel names and catalogue prefixes.

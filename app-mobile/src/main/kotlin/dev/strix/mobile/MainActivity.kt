@@ -89,8 +89,10 @@ class MainActivity : ComponentActivity() {
     private var job: Job? = null
     private var busy = false
     private var qrField: EditText? = null
-    private val camera = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        if (bitmap != null && page == "pair") decodeQr(bitmap)
+    private val camera = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+        if (page == "pair" && result.contents != null) {
+            qrField?.setText(result.contents); status.text = "QR read. Choose sync direction."
+        }
     }
     private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && page == "pair") task("Reading QR image…") {
@@ -158,7 +160,7 @@ class MainActivity : ComponentActivity() {
         view.clearFocus()
     }
     private fun showChannels(list: ListView, channels: List<Channel>, move: ((String,String) -> Unit)? = null,
-        selected: Set<String>? = null, onOptions: ((Channel) -> Unit)? = null, click: (Channel) -> Unit) {
+        selected: Set<String>? = null, onOptions: ((Channel) -> Unit)? = null, discoveryCounts: Map<String, Int> = emptyMap(), click: (Channel) -> Unit) {
         val favourites = prefs.favourites.toHashSet()
         val sources = prefs.sourceGroups.values.flatMap { ids -> ids.map { it to ids.size } }.toMap()
         list.divider = android.graphics.drawable.ColorDrawable(0xFF202024.toInt()); list.dividerHeight = dp(1)
@@ -193,12 +195,16 @@ class MainActivity : ComponentActivity() {
                     size(dp(54),dp(54))
                 }
                 val text = row.getChildAt(2) as LinearLayout
-                (text.getChildAt(0) as TextView).text = c.label
-                (text.getChildAt(1) as TextView).text = listOfNotNull(
-                    "Favourite".takeIf{c.id.value in favourites},
-                    sources[c.id.value]?.let{"$it sources"},
-                    c.group?.takeIf{it.isNotBlank()} ?: c.qualityLabel ?: "Live TV".takeIf{!c.streamUrl.startsWith("addon:")}
-                ).joinToString(" · ")
+                (text.getChildAt(0) as TextView).text = (if(c.id.value in favourites) "★ " else "") + c.label
+                val count = discoveryCounts[c.id.value]?.takeIf { it > 1 } ?: sources[c.id.value] ?: 1
+                (text.getChildAt(1) as TextView).apply {
+                    text = listOfNotNull(
+                        "$count sources".takeIf { count > 1 },
+                        c.group?.takeIf{it.isNotBlank()} ?: c.qualityLabel ?: "Live TV".takeIf{!c.streamUrl.startsWith("addon:")}
+                    ).joinToString(" · ")
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(if(count > 1) R.drawable.ic_source_stack else 0, 0, 0, 0)
+                    compoundDrawablePadding = dp(4)
+                }
                 val menu = row.getChildAt(3)
                 menu.visibility=if(onOptions!=null && selected==null) View.VISIBLE else View.GONE
                 menu.setOnClickListener(if(onOptions!=null && selected==null) View.OnClickListener{onOptions(c)} else null)
@@ -480,7 +486,7 @@ class MainActivity : ComponentActivity() {
     private fun task(message: String, block: suspend () -> Unit) {
         cancelTask(); val ticket = operation; busy = true; status.text = message
         job = lifecycleScope.launch {
-            try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { if(ticket==operation) status.text = "Operation failed. Check source/network and retry." }
+            try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { if(ticket==operation) status.text = if(page in listOf("pair","backup")) dev.strix.core.data.sync.SyncFailure.describe(e) else "Operation failed. Check source/network and retry." }
             finally { if(ticket==operation) busy = false }
         }
     }
@@ -655,7 +661,7 @@ class MainActivity : ComponentActivity() {
         val body = screen("pair", "Sync with Strix TV")
         val link = field(body,"Paste full QR link (including #key)",secret=true)
         qrField = link
-        button(body,"Photograph TV QR") { try { camera.launch(null) } catch (_: Exception) { status.text = "Camera unavailable. Use Lens or choose QR image." } }
+        button(body,"Scan TV QR") { try { camera.launch(com.journeyapps.barcodescanner.ScanOptions().apply { setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE); setPrompt("Point at the TV pairing QR"); setBeepEnabled(false); setOrientationLocked(false) }) } catch (_: Exception) { status.text = "Camera unavailable. Use Lens or choose QR image." } }
         button(body,"Read QR from image") { gallery.launch("image/*") }
         fun confirm(title: String, message: String, action: () -> Unit) { android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Continue") { _,_ -> action() }.show() }
         button(body,"Pull settings from TV") { confirm("Replace phone settings?", "TV configuration replaces phone configuration.") { task("Receiving settings…") {
@@ -664,7 +670,7 @@ class MainActivity : ComponentActivity() {
         button(body,"Send settings to TV") { confirm("Replace TV settings?", "Phone configuration replaces TV configuration. Open a new pairing QR for each transfer.") { task("Sending settings…") {
             val data = PairingClient.exchange(link.text.toString(),"push",config.snapshot().toString().toByteArray(Charsets.UTF_8)); check(data.toString(Charsets.UTF_8)=="OK"); link.text.clear(); status.text = "TV accepted settings. Select Apply and return on TV."
         } } }
-        status.text = "Same Wi-Fi. Photograph the TV QR or paste the full link from Lens. Do not share the link."
+        status.text = "Same Wi-Fi. Scan the TV QR or paste the full link from Lens. Do not share the link."
     }
     private fun retainMatching(entries: List<Channel>): Channel? {
         val first = entries.firstOrNull() ?: return null
@@ -714,7 +720,7 @@ class MainActivity : ComponentActivity() {
             val filtered=displayed.filter{providerFilter==null || it.group==providerFilter}
             val grouped = if(hideDuplicates) AddonFallbackGroups.matches(filtered) else filtered.map{listOf(it)}
             val byId=grouped.associateBy{it.first().id}
-            val visible=grouped.map{entries->val first=entries.first();if(entries.size==1)first else first.copy(group=listOfNotNull(first.group,"${entries.size} sources").joinToString(" · "))}
+            val visible=grouped.map { it.first() }
             visibleRows=visible
             selected.retainAll(visible.map{it.id.value}.toSet())
             if(!singlePick){
@@ -726,7 +732,7 @@ class MainActivity : ComponentActivity() {
             }
             val options:((Channel)->Unit)?=if(!selecting && onPick==null){c->cancelTask();retainMatching(byId[c.id].orEmpty())?.let{channelOptions(it,back,{drawResults()})}}else null
             val first=list.firstVisiblePosition; val top=list.getChildAt(0)?.top ?: 0
-            showChannels(list,visible,selected=if(selecting)selected else null,onOptions=options){c->
+            showChannels(list,visible,selected=if(selecting)selected else null,onOptions=options,discoveryCounts=byId.mapKeys{it.key.value}.mapValues{it.value.size}){c->
                 if(singlePick && onPick!=null){cancelTask();onPick(byId[c.id].orEmpty())}
                 else if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);drawResults()}
                 else{cancelTask();val entries=byId[c.id].orEmpty();retainMatching(entries)?.let{play(it,false,back)}}
@@ -847,8 +853,8 @@ class MainActivity : ComponentActivity() {
             val query=q.text.toString().trim();val excluded=(prefs.sourceGroups[c.id.value]?:listOf(c.id.value)).toSet()
             val rows=(repository.observeChannels(query.takeIf{it.isNotBlank()}).first()+prefs.library.filter{query.isBlank()||it.label.contains(query,true)}).distinctBy{it.id}.filterNot{it.id.value in excluded}
             val grouped=AddonFallbackGroups.matches(rows);val byId=grouped.associateBy{it.first().id}
-            val visible=grouped.map{entries->val first=entries.first();if(entries.size==1)first else first.copy(group="${first.group?:"Addon"} · ${entries.size} sources")}
-            showChannels(list,visible){addSources(c,byId[it.id].orEmpty(),returnTo)};status.text="${grouped.size} candidates · select a matching channel"
+            val visible=grouped.map { it.first() }
+            showChannels(list,visible,discoveryCounts=byId.mapKeys{it.key.value}.mapValues{it.value.size}){addSources(c,byId[it.id].orEmpty(),returnTo)};status.text="${grouped.size} candidates · select a matching channel"
         }}
         val row=actionRow(body);smallAction(row,"Search"){load()};smallAction(row,"Discover addons"){addonSearch(initialQuery=q.text.toString(),repeatSearch=q.text.isNotBlank(),pickTitle="Find fallback source",pickReturn={sourcePicker(c,returnTo)},singlePick=false,onPick={addSources(c,it,returnTo)})}
         body.addView(list,LinearLayout.LayoutParams(-1,0,1f));q.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){load();true}else false};load()

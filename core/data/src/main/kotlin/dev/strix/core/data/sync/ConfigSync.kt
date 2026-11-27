@@ -61,7 +61,7 @@ class ConfigSync @Inject constructor(
         val hideImported = snapshot.optBoolean("hideImportedCategories", prefs.hideImportedCategories)
         val groups = snapshot.optJSONArray("groups")?.let(ChannelGroups::decode) ?: prefs.groups
         val startupGroup = if (snapshot.has("startupGroup")) snapshot.getString("startupGroup").takeIf { it.isNotBlank() } else prefs.startupGroup
-        require(startupGroup == null || groups.any { it.key == startupGroup })
+        val validStartupGroup = startupGroup?.takeIf { key -> groups.any { it.key == key } }
         val sourceGroups = snapshot.optJSONObject("sourceGroups")?.let(ChannelSources::decode) ?: prefs.sourceGroups
         val disabled = snapshot.optJSONArray("disabledAddons")?.let { strings(it,64,32).toSet() } ?: prefs.disabledAddons
         require(disabled.all { it.matches(Regex("[0-9a-f]{32}")) })
@@ -74,11 +74,11 @@ class ConfigSync @Inject constructor(
         if (target != old || repository.channelCount() == 0) saveSource(target)
         prefs.library = library; prefs.favourites = favourites; prefs.epgUrl = epg
         prefs.startupFullscreen = full; prefs.startFavourites = fav; prefs.cycle = cycle
-        prefs.autoStream = auto; prefs.lastId = last; prefs.groups = groups; prefs.startupGroup = startupGroup; prefs.hideImportedCategories = hideImported; prefs.sourceGroups = sourceGroups; prefs.disabledAddons = disabled; prefs.channelNumbers = numbers
+        prefs.autoStream = auto; prefs.lastId = last; prefs.groups = groups; prefs.startupGroup = validStartupGroup; prefs.hideImportedCategories = hideImported; prefs.sourceGroups = sourceGroups; prefs.disabledAddons = disabled; prefs.channelNumbers = numbers
     } }
     suspend fun saveSource(source: StreamSourceConfig) {
-        check(repository.refreshFrom(source) is StrixResult.Success) { "Playlist import failed" }
-        check(receiver.receive(source) is StrixResult.Success) { "Credential save failed" }
+        if (repository.refreshFrom(source) !is StrixResult.Success) throw SyncFailure("Playlist import failed. Check source availability and retry.")
+        if (receiver.receive(source) !is StrixResult.Success) throw SyncFailure("Could not save source configuration.")
     }
     companion object {
         fun sourceJson(source: StreamSourceConfig): JSONObject = JSONObject().apply {

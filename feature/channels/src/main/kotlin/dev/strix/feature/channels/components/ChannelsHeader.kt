@@ -7,6 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -44,6 +49,9 @@ fun ChannelsHeader(
     menuFocus: FocusRequester,
     onMenu: () -> Unit,
     onSearchDone: () -> Unit,
+    editing: Boolean,
+    onStartSearch: () -> Unit,
+    onBrowseDown: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -64,6 +72,10 @@ fun ChannelsHeader(
                 )
             }
         }
+        if (editing) {
+        val inputFocus = remember { FocusRequester() }
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(Unit) { inputFocus.requestFocus(); keyboard?.show() }
         SearchField(
             query = query,
             onQueryChange = onQueryChange,
@@ -71,11 +83,15 @@ fun ChannelsHeader(
             modifier =
                 Modifier
                     .weight(1f)
-                    .focusRequester(searchFocus)
+                    .focusRequester(inputFocus)
                     .onFocusChanged { onSearchFocusChanged(it.isFocused) },
         )
-        GlassButton(label = "Done", onClick = onSearchDone)
-        GlassButton(label = "Menu", onClick = onMenu, modifier = Modifier.focusRequester(menuFocus))
+        } else {
+            GlassButton(query.ifBlank { "Search channels" }, onStartSearch, Modifier.weight(1f).focusRequester(searchFocus).focusProperties { right = menuFocus }.onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) { onBrowseDown(); true } else false
+            })
+        }
+        GlassButton(label = "Menu", onClick = onMenu, modifier = Modifier.focusRequester(menuFocus).focusProperties { if (!editing) left = searchFocus })
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.strix.core.data.sync.ConfigSync
 import dev.strix.core.data.sync.SyncCrypto
+import dev.strix.core.data.sync.SyncFailure
 import dev.strix.feature.onboarding.net.LocalAddressFinder
 import dev.strix.feature.onboarding.qr.QrGenerator
 import fi.iki.elonen.NanoHTTPD
@@ -58,16 +59,17 @@ class SyncViewModel @Inject constructor(private val sync: ConfigSync) : ViewMode
                     val encrypted = SyncCrypto.seal(key, "response-$op", result)
                     viewModelScope.launch { importing = false; applied = op == "push"; link = ""; message = if (applied) "Settings received. Apply and return to TV." else "Settings sent to phone." }
                     newFixedLengthResponse(Response.Status.OK, "application/octet-stream", encrypted.inputStream(), encrypted.size.toLong()).apply { addHeader("Cache-Control", "no-store"); addHeader("Connection", "close") }
-                } catch (_: Exception) {
-                    if (claimed) viewModelScope.launch { importing = false; link = ""; message = "Sync failed. Go back and pair again." }
+                } catch (e: Exception) {
+                    if (claimed) viewModelScope.launch { importing = false; link = ""; message = SyncFailure.describe(e) + " Open a fresh pairing QR." }
                     reject(Response.Status.BAD_REQUEST)
                 }
             }
         }
-        try { s.start(); server = s; link = "http://$ip:${s.listeningPort}/#${SyncCrypto.hex(key)}"; message = "Open Strix Mobile > Sync TV and photograph this QR. Expires in 5 minutes." }
+        try { s.start(); server = s; link = "http://$ip:${s.listeningPort}/#${SyncCrypto.hex(key)}"; message = "Open Strix Mobile > Sync TV and scan this QR. Expires in 5 minutes." }
         catch (_: Exception) { s.stop(); message = "Could not start pairing"; return }
-        expiry = viewModelScope.launch { delay(5 * 60_000); if (!importing) { stop(); link = ""; if (!used.get()) message = "Pairing expired. Go back and retry." } }
+        expiry = viewModelScope.launch { delay(5 * 60_000); if (!used.get()) { stop(); link = ""; if (!used.get()) message = "Pairing expired. Go back and retry." } }
     }
+    fun retry() { if (!importing) { stop(); applied = false; link = ""; start() } }
     fun stop() { expiry?.cancel(); expiry = null; server?.stop(); server = null }
     override fun onCleared() { stop() }
 }
@@ -84,6 +86,7 @@ fun SyncScreen(onBack: () -> Unit, onApplied: () -> Unit, vm: SyncViewModel = hi
             val qr = remember(vm.link) { QrGenerator.encode(vm.link) }
             Image(qr, "Private pairing QR", Modifier.size(220.dp))
         }
+        if (!vm.importing && !vm.applied && vm.link.isEmpty()) Button(onClick = { vm.retry() }) { Text("New pairing QR") }
         Button(onClick = leave, enabled = !vm.importing) { Text(if (vm.applied) "Apply and return" else "Back") }
     }
 }

@@ -11,6 +11,10 @@ import dev.strix.core.common.result.StrixResult
 import dev.strix.core.data.ChannelPagingRepository
 import dev.strix.core.data.TvPreferences
 import dev.strix.core.data.ChannelSources
+import dev.strix.core.data.ChannelNumbers
+import dev.strix.core.data.ChannelGroup
+import dev.strix.core.data.ChannelGroupRules
+import kotlinx.coroutines.flow.first
 import dev.strix.core.model.ChannelId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -127,6 +131,7 @@ class ChannelsViewModel
         val library = MutableStateFlow(preferences.library)
         private suspend fun lookup(id: String): Channel? = library.value.firstOrNull { it.id.value == id } ?: channelRepository.channelById(ChannelId(id))
         private var customGroups = preferences.groups
+        val groups = MutableStateFlow(customGroups)
         private val hideImportedCategories = preferences.hideImportedCategories
         private fun isCustom(category: String?) = customGroups.any { it.key == category }
         private fun isSavedGroup(category: String?) = category == FAVOURITES || isCustom(category)
@@ -143,15 +148,96 @@ class ChannelsViewModel
             groupCache = GroupCache(ids, revision, saved, rows)
             return rows
         }
-        fun saveAddon(channel: Channel, favourite: Boolean) {
-            if (!channel.streamUrl.startsWith("addon:")) return
-            val next = (library.value + channel).distinctBy { it.id }.take(500)
-            preferences.library = next
-            library.value = next
-            if (favourite && channel.id.value !in favouriteIds.value) {
-                favouriteIds.value = favouriteIds.value + channel.id.value
-                preferences.favourites = favouriteIds.value
+        fun saveAddon(channel: Channel, favourite: Boolean): Boolean {
+            if (channel.streamUrl.startsWith("addon:")) {
+                val next = (library.value + channel).distinctBy { it.id }
+                if (next.size > 500) { addonMessage.value = "Addon library is full"; return false }
+                preferences.library = next
+                library.value = next
             }
+            if (favourite && channel.id.value !in favouriteIds.value) {
+                if (favouriteIds.value.size >= 5000) { addonMessage.value = "Favourites are full"; return false }
+                val next = favouriteIds.value + channel.id.value
+                preferences.favourites = next; favouriteIds.value = next
+            }
+            addonMessage.value = "Saved"
+            return true
+        }
+        fun toggleChannelFavourite(channel: Channel) {
+            val id = channel.id.value
+            if (id in favouriteIds.value) {
+                val next = favouriteIds.value - id
+                preferences.favourites = next; favouriteIds.value = next
+                addonMessage.value = "Removed from Favourites"
+            } else saveAddon(channel, true)
+        }
+        private fun saveGroups(next: List<ChannelGroup>) {
+            ChannelGroupRules.validate(next)
+            preferences.groups = next; customGroups = next; groups.value = next; catalogueRevision.value++
+        }
+        fun createGroup(name: String): Boolean = runCatching {
+            saveGroups(customGroups + ChannelGroup(name.trim(), emptyList()))
+        }.onFailure { addonMessage.value = "Invalid or duplicate group name" }.isSuccess
+        fun toggleGroup(channel: Channel, key: String) {
+            val group = customGroups.firstOrNull { it.key == key } ?: return
+            val id = channel.id.value
+            val next = customGroups.map { if (it.key != key) it else it.copy(ids = if(id in group.ids) group.ids - id else group.ids + id) }
+            if (runCatching { ChannelGroupRules.validate(next) }.isFailure) { addonMessage.value = "Group limit reached"; return }
+            if (id !in group.ids && !saveAddon(channel, false)) return
+            saveGroups(next); addonMessage.value = "Group updated"
+        }
+        fun setChannelNumber(channel: Channel, text: String): Boolean {
+            val key = ChannelNumbers.key(channel)
+            val next = runCatching { if(text.isBlank()) preferences.channelNumbers - key else ChannelNumbers.assign(preferences.channelNumbers,key,text.toInt()) }
+                .getOrElse { addonMessage.value = "Enter an unused number from 1 to 99999"; return false }
+            if (!saveAddon(channel,false)) return false
+            preferences.channelNumbers = next; catalogueRevision.value++; addonMessage.value = "Number saved"; return true
+        }
+        suspend fun findLocalChannels(text: String): List<Channel> {
+            if(text.isBlank()) return emptyList()
+            val saved = library.value.filter { it.label.contains(text,true) }
+            return (channelRepository.observeChannels(text.trim()).first().take(100) + saved).distinctBy { it.id }.take(150)
+        }
+        fun mergeChannels(anchor: Channel, other: Channel): Boolean {
+            val old = preferences.sourceGroups
+            val a = anchor.id.value
+            val incoming = ChannelSources.owner(other.id.value, old)
+            if (ChannelSources.owner(a,old) != a || incoming == a) { addonMessage.value = "Already merged or choose the primary channel"; return false }
+            val replaced = ChannelSources.members(incoming,old)
+            val updated = (old - incoming) + (a to (ChannelSources.members(a,old) + replaced).distinct())
+            val saved = (library.value + listOf(anchor,other).filter { it.id.value.startsWith("addon:") }).distinctBy { it.id }
+            fun remap(ids: List<String>) = ids.map { if(it in replaced) a else it }.distinct()
+            val nextGroups = customGroups.map { it.copy(ids = remap(it.ids)) }
+            if(runCatching { ChannelSources.validate(updated); ChannelGroupRules.validate(nextGroups); require(saved.size <= 500) }.isFailure) { addonMessage.value = "Merge limit reached"; return false }
+            val numbers = preferences.channelNumbers
+            // Preserve the anchor number; remove the explicitly selected alternate's assignment.
+            val keys = (listOf(ChannelNumbers.key(other)) + replaced.filter { it.startsWith("addon:") }.map { "i:$it" }).toSet() - ChannelNumbers.key(anchor)
+            preferences.saveSourcesAndLibrary(updated,saved); library.value = saved
+            preferences.channelNumbers = numbers - keys
+            val fav = remap(favouriteIds.value); preferences.favourites = fav; favouriteIds.value = fav
+            saveGroups(nextGroups)
+            if(preferences.lastId?.let { it in replaced } == true) preferences.lastId = a
+            catalogueRevision.value++; addonMessage.value = "Sources merged"; return true
+        }
+        suspend fun savedSourceRows(channel: Channel): List<Pair<String, String>> {
+            val ids = ChannelSources.members(channel.id.value, preferences.sourceGroups)
+            return ids.map { id -> id to (lookup(id)?.name ?: "Unavailable source") }
+        }
+        fun editSourceOrder(channel: Channel, id: String, delta: Int?, remove: Boolean = false): Boolean {
+            val old = preferences.sourceGroups
+            val anchor = ChannelSources.owner(channel.id.value, old)
+            val ids = ChannelSources.members(anchor, old).toMutableList()
+            val index = ids.indexOf(id)
+            if (index < 0 || (remove && id == anchor)) return false
+            if (remove) ids.removeAt(index) else {
+                val target = index + (delta ?: return false)
+                if (target !in ids.indices) return false
+                java.util.Collections.swap(ids,index,target)
+            }
+            val updated = if (ids.size < 2) old - anchor else old + (anchor to ids.toList())
+            if (runCatching { ChannelSources.validate(updated) }.isFailure) return false
+            preferences.sourceGroups = updated; catalogueRevision.value++
+            addonMessage.value = "Playback sources updated"; return true
         }
         fun removeAddon(channel: Channel) {
             if (preferences.lastId == channel.id.value) preferences.lastId = null
@@ -160,7 +246,7 @@ class ChannelsViewModel
             favouriteIds.value = favouriteIds.value - channel.id.value
             preferences.favourites = favouriteIds.value
             customGroups = customGroups.map { it.copy(ids = it.ids - channel.id.value) }
-            preferences.groups = customGroups
+            preferences.groups = customGroups; groups.value = customGroups
             preferences.sourceGroups = (preferences.sourceGroups - channel.id.value).mapValues { (_, ids) -> ids - channel.id.value }.filterValues { it.size >= 2 }
             catalogueRevision.value++
         }
@@ -171,11 +257,7 @@ class ChannelsViewModel
         }
         fun toggleFavourite() {
             val channel = focusedChannel.value ?: return
-            if (channel.streamUrl.startsWith("addon:")) saveAddon(channel, false) else if (channel.channelNumber <= 0) return
-            val id = channel.id.value
-            val next = if (id in favouriteIds.value) favouriteIds.value - id else favouriteIds.value + id
-            preferences.favourites = next
-            favouriteIds.value = next
+            toggleChannelFavourite(channel)
         }
         fun setCycle(value: Boolean) { preferences.cycle = value; cycle.value = value }
         fun clearSearch() { query.value = "" }
@@ -339,9 +421,9 @@ class ChannelsViewModel
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), ChannelsUiState())
 
         val categories: StateFlow<List<String>> =
-            pagingRepository
-                .categories()
-                .map { labels -> listOf(FAVOURITES) + customGroups.map { it.key } + (if (hideImportedCategories) emptyList() else labels.sortedBy { categoryOrder[it] ?: Int.MAX_VALUE }) }
+            combine(pagingRepository.categories(), groups) { labels, savedGroups ->
+                listOf(FAVOURITES) + savedGroups.map { it.key } + (if (hideImportedCategories) emptyList() else labels.sortedBy { categoryOrder[it] ?: Int.MAX_VALUE })
+            }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
         val pagedChannels: Flow<PagingData<Channel>> =

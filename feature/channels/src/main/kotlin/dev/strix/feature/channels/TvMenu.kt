@@ -33,7 +33,7 @@ import dev.strix.core.model.Channel
 import dev.strix.feature.channels.components.GlassButton
 
 @Composable
-internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit, onSync: () -> Unit, openStreams: Boolean = false) {
+internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> Unit, onSource: () -> Unit, onPlay: () -> Unit, onSync: () -> Unit, openStreams: Boolean = false, openChannel: Boolean = false) {
     val context = LocalContext.current
     val maintenanceScope = rememberCoroutineScope()
     var storageBusy by remember { mutableStateOf(false) }
@@ -54,9 +54,21 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
             finally { storageBusy = false }
         }
     }
-    var page by remember { mutableStateOf(if (openStreams) "Streams" else "Menu") }
-    var selected by remember { mutableStateOf<Channel?>(if (openStreams) vm.focused() else null) }
+    var page by remember { mutableStateOf(if (openStreams) "Streams" else if (openChannel) "Channel" else "Menu") }
+    var selected by remember { mutableStateOf<Channel?>(if (openStreams || openChannel) vm.focused() else null) }
     var search by remember { mutableStateOf("") }
+    var channelParent by remember { mutableStateOf(if(openChannel) "Menu" else "Addons") }
+    var numberText by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
+    var mergeTarget by remember { mutableStateOf<Channel?>(null) }
+    var localResults by remember { mutableStateOf(emptyList<Channel>()) }
+    val groups by vm.groups.collectAsStateWithLifecycle()
+    var pickQuery by remember { mutableStateOf("") }
+    var sourceRevision by remember { mutableIntStateOf(0) }
+    var savedSources by remember { mutableStateOf(emptyList<Pair<String,String>>()) }
+    LaunchedEffect(page, selected, sourceRevision) { if(page == "Manage sources") savedSources = selected?.let { vm.savedSourceRows(it) }.orEmpty() }
+    fun findLocal() { val text = pickQuery; maintenanceScope.launch { localResults = vm.findLocalChannels(text) } }
+
     var epg by remember { mutableStateOf(vm.preferences.epgUrl) }
     var auto by remember { mutableStateOf(vm.preferences.autoStream) }
     var lastWorking by remember { mutableStateOf(vm.preferences.preferLastWorking) }
@@ -84,11 +96,13 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
         hideKeyboard()
         vm.stopAddonBrowse()
         if(page == "Streams" && sourceSelected){chosenReference=null;selected?.let{vm.loadStreams(it)};return}
-        if (page == "Menu" || (openStreams && page == "Streams")) onClose()
-        else if (page == "Channel" || page == "Streams") { page = "Addons"; selected = null }
+        if (page == "Menu" || (openStreams && page == "Streams") || (openChannel && page == "Channel")) onClose()
+        else if (page in listOf("Groups", "Number", "Merge", "Manage sources")) { page = "Channel"; mergeTarget = null }
+        else if (page == "Streams") page = if (selected != null) "Channel" else "Menu"
+        else if (page == "Channel") { page = channelParent; selected = null }
         else page = "Menu"
     }
-    fun choose(channel: Channel) { selected = channel; page = "Channel" }
+    fun choose(channel: Channel) { channelParent = page; selected = channel; page = "Channel" }
     fun play(channel: Channel) { if (auto) { vm.playAuto(channel); onPlay() } else { selected = channel; page = "Streams"; vm.loadStreams(channel) } }
     BackHandler { goBack() }
     LaunchedEffect(page) { runCatching { back.requestFocus() } }
@@ -101,10 +115,10 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
             "Menu" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { GlassButton("Settings", { page = "Settings" }) }
                 item { GlassButton("Storage management", { page = "Storage" }) }
-                item { GlassButton("Search addon catalogues", { page = "Addons" }) }
+                item { GlassButton("Discover live TV", { page = "Addons" }) }
                 item { GlassButton("Manage addons", { page = "Manage addons" }) }
                 item { GlassButton("Library (${library.size})", { page = "Library" }) }
-                item { GlassButton("Toggle favourite: ${vm.focused()?.label.orEmpty()}", { vm.toggleFavourite() }) }
+                item { GlassButton("Current channel options", { vm.focused()?.let { choose(it) } }) }
                 item { GlassButton("Playback sources for current channel", { vm.focused()?.let { selected = it; page = "Streams"; vm.loadStreams(it) } }) }
                 item { GlassButton("TV guide", onGuide) }
                 item { GlassButton("Refresh IPTV", { vm.refreshCurrent(); onClose() }) }
@@ -160,17 +174,72 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(if (page == "Addons") results else library, key = { it.id.value }) { channel ->
-                        GlassButton("${channel.label} · ${channel.group.orEmpty()}", { choose(channel) })
+                        GlassButton("${if(channel.id.value in favourites) "★ " else ""}${channel.label} · ${channel.group.orEmpty()}", { choose(channel) })
                     }
                 }
             }
             "Channel" -> selected?.let { channel ->
-                Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp)
-                GlassButton("Play", { play(channel) })
-                GlassButton("Playback sources", { page = "Streams"; vm.loadStreams(channel) })
-                GlassButton("Save to Library", { vm.saveAddon(channel, false) })
-                GlassButton(if (channel.id.value in favourites) "Saved in Favourites" else "Add to Favourites", { vm.saveAddon(channel, true) })
-                if (library.any { it.id == channel.id }) GlassButton("Remove from Library", { vm.removeAddon(channel); page = "Library" })
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp) }
+                    item { Text(message, color = StrixPalette.Muted) }
+                    item { GlassButton("Play", { play(channel) }) }
+                    item { GlassButton("Playback sources", { page = "Streams"; vm.loadStreams(channel) }) }
+                    item { GlassButton(if (channel.id.value in favourites) "★ Remove from Favourites" else "Add to Favourites", { vm.toggleChannelFavourite(channel) }) }
+                    item { GlassButton("Add / remove groups", { page = "Groups" }) }
+                    item { GlassButton("Change channel number", { numberText = vm.preferences.numbered(channel).remoteNumber.takeIf { it > 0 }?.toString().orEmpty(); page = "Number" }) }
+                    item { GlassButton("Manage playback sources", { page = "Manage sources" }) }
+                    item { GlassButton("Merge with another channel", { pickQuery = ""; localResults = emptyList(); vm.stopAddonBrowse(); vm.addonResults.value = emptyList(); mergeTarget = null; page = "Merge" }) }
+                    if (channel.id.value.startsWith("addon:")) {
+                        item { GlassButton(if(library.any { it.id == channel.id }) "Saved in Library" else "Save to Library", { vm.saveAddon(channel, false) }) }
+                        if (library.any { it.id == channel.id }) item { GlassButton("Remove from Library", { vm.removeAddon(channel); page = "Library" }) }
+                    }
+                }
+            }
+            "Groups" -> selected?.let { channel ->
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text(message, color = StrixPalette.Muted) }
+                    items(groups, key = { it.key }) { group -> GlassButton("${if(channel.id.value in group.ids) "✓ " else "+ "}${group.name}", { vm.toggleGroup(channel,group.key) }) }
+                    item { MenuField(groupName, { groupName = it }, { hideKeyboard() }) }
+                    item { GlassButton("Create group", { if(vm.createGroup(groupName)) groupName = ""; hideKeyboard() }) }
+                }
+            }
+            "Number" -> selected?.let { channel ->
+                Text(message, color = StrixPalette.Muted)
+                MenuField(numberText, { numberText = it }, { hideKeyboard() })
+                GlassButton("Save number", { if(vm.setChannelNumber(channel,numberText)) { hideKeyboard(); page = "Channel" } })
+                GlassButton("Reset number", { if(vm.setChannelNumber(channel,"")) page = "Channel" })
+            }
+            "Manage sources" -> selected?.let { channel ->
+                Text("Saved source order · first tried first unless last-working preference applies", color = StrixPalette.Muted)
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(savedSources, key = { it.first }) { (id,label) ->
+                        Text(label, color = StrixPalette.OnBackground)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassButton("Move up", { if(vm.editSourceOrder(channel,id,-1)) sourceRevision++ })
+                            GlassButton("Move down", { if(vm.editSourceOrder(channel,id,1)) sourceRevision++ })
+                            GlassButton("Remove alternate", { if(vm.editSourceOrder(channel,id,null,true)) sourceRevision++ })
+                        }
+                    }
+                }
+            }
+            "Merge" -> selected?.let { channel ->
+                Text("Choose an alternate for ${channel.label}. The primary keeps its number and group entry.", color = StrixPalette.Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { MenuField(pickQuery, { pickQuery = it }, { hideKeyboard(); findLocal() }) }
+                    GlassButton("Search saved / IPTV", { hideKeyboard(); findLocal() })
+                    GlassButton("Search addons", { hideKeyboard(); vm.searchAddons(pickQuery) })
+                }
+                Text(message, color = StrixPalette.Muted)
+                val target = mergeTarget
+                if(target != null) {
+                    Text("Merge ${target.name} into ${channel.name}? Check language and quality.", color = StrixPalette.OnBackground)
+                    GlassButton("Confirm merge", { if(vm.mergeChannels(channel,target)) { mergeTarget = null; page = "Channel" } })
+                    GlassButton("Cancel", { mergeTarget = null })
+                } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items((localResults + results).distinctBy { it.id }.filter { it.id != channel.id }, key = { it.id.value }) { candidate ->
+                        GlassButton("${candidate.name} · ${candidate.group.orEmpty()}", { mergeTarget = candidate })
+                    }
+                }
             }
             "Streams" -> selected?.let { channel ->
                 Text(message, color = StrixPalette.Muted)

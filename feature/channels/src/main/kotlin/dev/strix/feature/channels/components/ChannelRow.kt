@@ -1,5 +1,6 @@
 package dev.strix.feature.channels.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -49,10 +55,13 @@ fun ChannelRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     sourceCount: Int = 1,
+    favourite: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick,
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = transparentSurfaceColors(),
         modifier =
@@ -81,13 +90,30 @@ fun ChannelRow(
             )
             ChannelLogo(channel)
             Text(
-                text = if(sourceCount > 1) "${channel.label} · $sourceCount sources" else channel.label,
+                text = (if (favourite) "★ " else "") + channel.label,
                 color = StrixPalette.OnBackground,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
+            if (sourceCount > 1) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.semantics { contentDescription = "$sourceCount saved sources" },
+                ) {
+                    val ink = StrixPalette.Muted
+                    Canvas(Modifier.size(16.dp)) {
+                        val line = 1.4.dp.toPx()
+                        val w = size.width; val h = size.height
+                        drawLine(ink, Offset(w*.30f,h*.10f), Offset(w*.90f,h*.10f), line)
+                        drawLine(ink, Offset(w*.90f,h*.10f), Offset(w*.90f,h*.70f), line)
+                        drawRect(ink, Offset(w*.10f,h*.30f), Size(w*.60f,h*.60f), style = Stroke(line))
+                    }
+                    Text(sourceCount.toString(), color = ink, fontSize = 13.sp, maxLines = 1)
+                }
+            }
         }
     }
 }

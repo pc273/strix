@@ -41,6 +41,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.zxing.core)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("io.coil-kt.coil3:coil:3.4.0")
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.lifecycle.runtime.ktx)
