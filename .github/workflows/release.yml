@@ -140,8 +140,8 @@ jobs:
           mobile=("$HOME"/.strix-build/strix/app-mobile/outputs/apk/release/*.apk)
           [[ ${#tv[@]} -eq 1 && ${#mobile[@]} -eq 1 ]]
           mkdir -p release-assets
-          cp "${tv[0]}" "release-assets/Strix-TV-$VERSION.apk"
-          cp "${mobile[0]}" "release-assets/Strix-Mobile-$VERSION.apk"
+          cp "${tv[0]}" "release-assets/Strix-Live-TV-$VERSION.apk"
+          cp "${mobile[0]}" "release-assets/Strix-Live-Mobile-$VERSION.apk"
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
           awk -v v="$VERSION" '/^## / { if (printing) exit; if (index($0,"## " v " ")==1) printing=1 } printing { print }' CHANGELOG.md > release-notes.md
           test -s release-notes.md
