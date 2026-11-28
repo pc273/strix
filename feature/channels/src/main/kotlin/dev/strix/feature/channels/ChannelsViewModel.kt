@@ -250,9 +250,22 @@ class ChannelsViewModel
             if(preferences.lastId?.let { it in replaced } == true) preferences.lastId = a
             catalogueRevision.value++; addonMessage.value = "Sources merged"; return true
         }
-        suspend fun savedSourceRows(channel: Channel): List<Pair<String, String>> {
-            val ids = ChannelSources.members(channel.id.value, preferences.sourceGroups)
-            return ids.map { id -> id to (lookup(id)?.name ?: "Unavailable source") }
+
+        internal data class SavedSourceRow(
+            val id: String,
+            val label: String,
+            val reference: String?,
+            val isAnchor: Boolean,
+        )
+
+        internal suspend fun savedSourceRows(channel: Channel): List<SavedSourceRow> {
+            val groups = preferences.sourceGroups
+            val anchor = ChannelSources.owner(channel.id.value, groups)
+            val ids = groups[anchor] ?: return emptyList()
+            return ids.map { id ->
+                val member = if (id == channel.id.value) channel else lookup(id)
+                SavedSourceRow(id, member?.name ?: "Unavailable source", member?.streamUrl, id == anchor)
+            }
         }
         fun editSourceOrder(channel: Channel, id: String, delta: Int?, remove: Boolean = false): Boolean {
             val old = preferences.sourceGroups
@@ -356,11 +369,16 @@ class ChannelsViewModel
         }
         private suspend fun sourceReferences(channel: Channel, config: StreamSourceConfig.Combined?): List<String> =
             ChannelSources.references(channel,preferences.sourceGroups,library.value,channelRepository,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)
-        fun loadStreams(channel: Channel, reference: String? = null) {
+
+        fun loadStreams(
+            channel: Channel,
+            reference: String? = null,
+            keepSourceList: Boolean = false,
+        ) {
             addonJob?.cancel()
             val generation = ++addonGeneration
             streamChoices.value = emptyList()
-            if(reference==null) playbackSources.value = emptyList()
+            if (reference == null && !keepSourceList) playbackSources.value = emptyList()
             addonBusy.value = true
             addonMessage.value = if(reference==null) "Loading sources…" else "Loading streams…"
             addonJob = viewModelScope.launch {

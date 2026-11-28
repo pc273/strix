@@ -88,7 +88,7 @@ fun ChannelsScreen(
 ) {
     val starting by viewModel.starting.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
-    var streamMenu by remember { mutableStateOf(false) }
+    var sourceMenu by remember { mutableStateOf(false) }
     var restoreFocus by remember { mutableIntStateOf(0) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -159,7 +159,7 @@ fun ChannelsScreen(
         if (editing) exitSearch()
         menuRowId = if (fromChannelRow) viewModel.focused()?.id?.value else null
         returnToMenu = !fromChannelRow
-        streamMenu = false
+        sourceMenu = false
         channelMenu = false
         menu = true
     }
@@ -373,7 +373,12 @@ fun ChannelsScreen(
                                             channel = channel,
                                             sourceCount = sourceCounts[channel.id.value] ?: 1,
                                             favourite = channel.id.value in favouriteSet,
-                                            onLongClick = { menuRowId = channel.id.value; channelMenu = true; streamMenu = false; menu = true },
+                                            onLongClick = {
+                                                menuRowId = channel.id.value
+                                                channelMenu = true
+                                                sourceMenu = false
+                                                menu = true
+                                            },
                                             modifier = if (index == 0) Modifier.onPreviewKeyEvent { event ->
                                                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
                                                     if (!runCatching { categoryFocus.requestFocus() }.getOrDefault(false)) searchFocus.requestFocus()
@@ -421,10 +426,42 @@ fun ChannelsScreen(
             onPlayPause = viewModel::togglePlayPause,
             onRetry = viewModel::retryPlayback,
             onChannelStep = viewModel::cycleChannel,
-            onOptions = { if (viewModel.focused() != null) { streamMenu = true; channelMenu = false; menu = true } },
+            onOptions = {
+                if (viewModel.focused() != null) {
+                    sourceMenu = true
+                    channelMenu = false
+                    menu = true
+                }
+            },
         )
 
-        if (menu) TvMenu(viewModel, onClose = { menu = false; restoreFocus++ }, onGuide = { menu = false; onOpenGuide() }, onSource = { menu = false; onChangeSource() }, onPlay = { menuRowId = null; menu = false }, onSync = { menu = false; onSync() }, openStreams = streamMenu, openChannel = channelMenu)
+        if (menu) {
+            TvMenu(
+                vm = viewModel,
+                onClose = {
+                    menu = false
+                    restoreFocus++
+                },
+                onGuide = {
+                    menu = false
+                    onOpenGuide()
+                },
+                onSource = {
+                    menu = false
+                    onChangeSource()
+                },
+                onPlay = {
+                    menuRowId = null
+                    menu = false
+                },
+                onSync = {
+                    menu = false
+                    onSync()
+                },
+                openSources = sourceMenu,
+                openChannel = channelMenu,
+            )
+        }
         if (starting) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
         if (!menu) KeypadOverlay(input = keypadInput, tuning = keypadTuning)
     }
