@@ -1,6 +1,6 @@
 # Strix changelog
 
-## Unreleased
+## 0.7.9 — TV playback and remote controls
 
 - Buffer a little more video on the first automatic fullscreen tune to reduce early stalls on TV.
 - Retry the last channel automatically on wake if it failed. Press OK on an unavailable channel to retry it directly.
