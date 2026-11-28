@@ -4,12 +4,15 @@ Thanks for your interest! Strix targets **low-RAM Android TV** hardware, so
 performance and a clean architecture are first-class review criteria, not
 afterthoughts.
 
+See [AGENTS.md](AGENTS.md) for the low-resource TV priorities, module ownership,
+and verification guidance.
+
 ## Ground rules
 
 - **Language:** Kotlin only. No NDK / C++ / Rust.
 - **Architecture:** Clean Architecture (domain / data / presentation), MVI for
-  presentation. `domain` is pure Kotlin and owns interfaces; `data` implements
-  them; `presentation` depends only on `domain`.
+  presentation. Pure Kotlin `domain` owns repository interfaces and `data`
+  implements them. Prefer those interfaces for new data access from features.
 - **Performance is a feature.** Avoid allocations in hot paths (scroll, zapping,
   player callbacks). Never load a full playlist into memory. Justify any new
   heavy dependency.
@@ -46,7 +49,9 @@ in the issue before large pivots.
 
 ## Code style
 
-- Run the available lint and static-analysis tasks locally before pushing. CI runs shared data unit tests and assembles both APKs.
+- Run the relevant lint and static-analysis tasks locally before pushing. CI
+  runs Android unit tests plus the `core:common` and `core:model` JVM suites and
+  assembles both APKs.
 - Prefer constructor injection. Keep interfaces small and focused (ISP).
 - Compose: stable/immutable state, stable list `key`s, heavy work in `remember`
   or the ViewModel — never in composition.

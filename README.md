@@ -82,9 +82,10 @@ Strix does not include playlists, subscriptions or channels. Use sources you are
 ## Architecture
 
 Clean Architecture, **MVI** for presentation, **multi-module Gradle monorepo**.
-`:core:domain` is pure Kotlin and owns the repository interfaces; `:core:data`
-implements them over Room + network; feature modules depend only on `:core:model`
-and `:core:domain`. Hilt wires the implementations (Dependency Inversion).
+`:core:domain` is pure Kotlin and owns the repository interfaces. `:core:data`
+implements them over Room and the network. Feature modules use those contracts
+alongside shared services such as the player and design system. Hilt wires the
+implementations.
 
 ```
 :app                  wiring, navigation, start-route gate, global theme
@@ -119,7 +120,7 @@ catalogue decoded off the stream, never buffered whole · channel name cleanup,
 quality parse and category classification run **once at import**, never on a
 scroll path · flat, `@Immutable` `Channel` model with stable list keys · Paging 3
 everywhere · Coil downsampled to display size with an LRU cache sized from
-`ActivityManager.memoryClass` · ExoPlayer released on lifecycle stop · custom
+`ActivityManager.memoryClass` · ExoPlayer paused offscreen and released with its owner · custom
 `LoadControl` tuned for low TV RAM · OkHttp connection pooling · retry with
 exponential backoff + jitter · circuit breaker for dead channels · debounced +
 `collectLatest` zapping · R8 full mode in release.
@@ -136,8 +137,11 @@ Requirements: JDK 17+, Android SDK with `platform 36` and a recent build-tools.
 # Install to a connected Android TV / emulator
 ./gradlew :app:installDebug
 
-# Unit tests + static analysis
-./gradlew test ktlintCheck detekt
+# Unit tests as run by CI
+./gradlew testDebugUnitTest :core:common:test :core:model:test
+
+# Static analysis
+./gradlew ktlintCheck detekt
 ```
 
 ### Testing on a real TV over ADB Wi-Fi
@@ -155,8 +159,8 @@ Use an **Android TV (1080p)** AVD on API 30+ to exercise the D-pad focus model.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). We use Conventional Commits, trunk-based
-development with short-lived feature branches, and one issue per unit of work.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow and
+[AGENTS.md](AGENTS.md) for low-resource TV priorities and verification guidance.
 Architectural decisions are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
 ## License
