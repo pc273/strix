@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -296,6 +297,7 @@ class ChannelsViewModel
         private val mutableEpgEnabled = MutableStateFlow(preferences.epgEnabled)
         val epgEnabled = mutableEpgEnabled.asStateFlow()
         private val guideRevision = MutableStateFlow(0)
+        private val foreground = MutableStateFlow(false)
 
         fun setEpgEnabled(enabled: Boolean) {
             preferences.epgEnabled = enabled
@@ -504,20 +506,27 @@ class ChannelsViewModel
             mode.flatMapLatest { if (it == ScreenMode.Fullscreen) focusedChannel else previewSource }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
-        /** Now/Next EPG for the previewed channel. */
+        private val canLoadPreviewEpg =
+            combine(mode, picture) { mode, picture ->
+                mode == ScreenMode.Browsing || picture == StreamPlaybackController.Picture.Playing
+            }.distinctUntilChanged()
+
+        /** Now/Next for settled browse focus or after the fullscreen player is ready. */
         val previewEpg: StateFlow<NowNext?> =
             combine(
                 previewChannel,
                 epgEnabled,
                 guideRevision,
-            ) { channel, enabled, _ ->
-                channel.takeIf { enabled }
+                canLoadPreviewEpg,
+            ) { channel, enabled, _, canLoad ->
+                channel.takeIf { enabled && canLoad }
             }.flatMapLatest { channel ->
                 if (channel == null) {
                     flowOf<NowNext?>(null)
                 } else {
                     flow {
                         emit(null)
+                        if (mode.value == ScreenMode.Fullscreen) delay(FULLSCREEN_EPG_DELAY_MS)
                         emit(epgRepository.nowNext(channel))
                     }
                 }
@@ -627,9 +636,15 @@ class ChannelsViewModel
 
         fun retryPlayback() = controller.retry()
 
-        fun onAppPaused() = controller.pause()
+        fun onAppPaused() {
+            foreground.value = false
+            controller.pause()
+        }
 
-        fun onAppResumed() = controller.resume()
+        fun onAppResumed() {
+            controller.resume()
+            foreground.value = true
+        }
 
         /**
          * Resolves a typed keypad [number] to its channel and opens it fullscreen. If the
@@ -685,19 +700,28 @@ class ChannelsViewModel
                     is StrixResult.Success -> {
                         highestNumber = channelRepository.channelCount()
                         catalogueRevision.value++
-                        // Defer the heavy EPG ingest so it doesn't compete with the first
-                        // browse right after import (keeps the initial scroll smooth).
-                        if (epgEnabled.value) {
-                            launch {
-                                delay(EPG_INGEST_DELAY_MS)
-                                epgRepository.refresh()
-                                guideRevision.value++
-                            }
-                        }
+                        if (epgEnabled.value) launch { refreshGuideAfterImport() }
                     }
                     is StrixResult.Failure -> errorRes.value = R.string.channels_refresh_failed
                 }
                 refreshing.value = false
+            }
+        }
+
+        private suspend fun refreshGuideAfterImport() {
+            // Restart the wait if the channel changes, fullscreen stops playing,
+            // or the app goes into the background before the download starts.
+            val readyToDownload =
+                combine(foreground, mode, isPlaying) { active, screen, playing ->
+                    active && (screen == ScreenMode.Browsing || playing)
+                }.distinctUntilChanged()
+            val request =
+                combine(epgEnabled, readyToDownload, playingId, ::Triple)
+                    .debounce { (enabled, ready) -> if (enabled && ready) EPG_INGEST_DELAY_MS else 0L }
+                    .first { (enabled, ready) -> !enabled || ready }
+            if (request.first) {
+                epgRepository.refresh()
+                guideRevision.value++
             }
         }
 
@@ -716,8 +740,7 @@ class ChannelsViewModel
             const val STOP_TIMEOUT_MS = 5_000L
             const val ADDON_SEARCH_TIMEOUT_MS = 12_000L
 
-            // Wait past the first browse before ingesting EPG (download + parse) so the
-            // initial scroll/zap stays smooth on a cold start.
-            const val EPG_INGEST_DELAY_MS = 8_000L
+            const val FULLSCREEN_EPG_DELAY_MS = 750L
+            const val EPG_INGEST_DELAY_MS = 25_000L
         }
     }
