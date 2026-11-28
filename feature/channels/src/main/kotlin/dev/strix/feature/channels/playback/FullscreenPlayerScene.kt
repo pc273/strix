@@ -217,8 +217,8 @@ fun FullscreenPlayerScene(
                                 if (overlayVisible) overlayVisible = false else onBack()
                                 true
                             }
-                            Key.DirectionUp, Key.DirectionDown -> {
-                                onChannelStep(event.key == Key.DirectionDown)
+                            Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown -> {
+                                onChannelStep(event.key == Key.DirectionDown || event.key == Key.ChannelUp)
                                 showOverlay()
                                 true
                             }
