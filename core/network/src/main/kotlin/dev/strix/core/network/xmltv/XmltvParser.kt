@@ -10,7 +10,7 @@ import java.time.DateTimeException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
-/** One parsed XMLTV programme. Channel id is already normalized. */
+/** One parsed XMLTV programme. The channel ID is normalized and mapped to the catalogue. */
 data class XmltvProgramme(
     val normChannelId: String,
     val startSec: Long,
@@ -20,9 +20,7 @@ data class XmltvProgramme(
 )
 
 /**
- * Streaming XMLTV parser (pull-based, O(1) memory). Only programmes whose channel
- * passes [keep] are emitted, so ingestion stays bounded to the user's channels even
- * though a guide holds thousands.
+ * Streaming XMLTV parser. Only programmes with a mapped channel are emitted.
  */
 class XmltvParser {
     /**
@@ -34,7 +32,8 @@ class XmltvParser {
     @Suppress("CyclomaticComplexMethod", "NestedBlockDepth") // irreducible pull-parser state machine
     suspend fun parse(
         input: InputStream,
-        keep: (String) -> Boolean,
+        matchChannel: (String) -> String?,
+        onChannel: (String, String?) -> Unit,
         onProgramme: suspend (XmltvProgramme) -> Unit,
     ) {
         val parser = Xml.newPullParser()
@@ -44,6 +43,9 @@ class XmltvParser {
         var events = 0
 
         var channel: String? = null
+        var lastProgrammeId: String? = null
+        var lastMatchedChannel: String? = null
+        var declaredChannel: String? = null
         var startSec = 0L
         var stopSec = 0L
         var title: String? = null
@@ -57,9 +59,19 @@ class XmltvParser {
             when (event) {
                 XmlPullParser.START_TAG ->
                     when (parser.name) {
+                        "channel" -> {
+                            declaredChannel = normalizeEpgId(parser.getAttributeValue(null, "id") ?: "")
+                                .takeIf { it.isNotEmpty() }
+                            declaredChannel?.let { onChannel(it, null) }
+                        }
+                        "display-name" -> declaredChannel?.let { onChannel(it, parser.nextText().take(256)) }
                         TAG_PROGRAMME -> {
-                            val norm = normalizeEpgId(parser.getAttributeValue(null, "channel") ?: "")
-                            channel = norm.takeIf { it.isNotEmpty() && keep(it) }
+                            val source = parser.getAttributeValue(null, "channel")
+                            if (source != lastProgrammeId) {
+                                lastProgrammeId = source
+                                lastMatchedChannel = source?.let(::normalizeEpgId)?.takeIf { it.isNotEmpty() }?.let(matchChannel)
+                            }
+                            channel = lastMatchedChannel
                             startSec = if (channel != null) parseTime(parser.getAttributeValue(null, "start")) else 0L
                             stopSec = if (channel != null) parseTime(parser.getAttributeValue(null, "stop")) else 0L
                             title = null
@@ -74,6 +86,7 @@ class XmltvParser {
                 }
                 XmlPullParser.END_TAG ->
                     when (parser.name) {
+                        "channel" -> declaredChannel = null
                         TAG_TITLE -> inTitle = false
                         TAG_DESC -> inDesc = false
                         TAG_PROGRAMME -> {

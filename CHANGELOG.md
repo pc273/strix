@@ -1,5 +1,9 @@
 # Strix changelog
 
+## Unreleased
+
+- Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
+
 ## 0.7.9 — TV playback and remote controls
 
 - Buffer a little more video on the first automatic fullscreen tune to reduce early stalls on TV.

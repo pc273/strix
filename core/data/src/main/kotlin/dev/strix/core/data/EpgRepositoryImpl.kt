@@ -156,8 +156,9 @@ class EpgRepositoryImpl
                 val currentSec = now() / 1000
                 val earliest = currentSec - 2 * 86400L
                 val latest = currentSec + 7 * 86400L
-                val ids = channelDao.distinctEpgChannelIds().mapTo(HashSet()) { normalizeEpgId(it) }
-                if (ids.isEmpty()) return@withContext
+                val channels = channelDao.epgChannelNames()
+                if (channels.isEmpty()) return@withContext
+                val matcher = XmltvChannelMatcher(channels)
                 try {
                     val request = Request.Builder().url(tvPreferences.epgUrl.ifBlank { XMLTV_URL }).build()
                     okHttpClient.newCall(request).execute().use { response ->
@@ -187,7 +188,7 @@ class EpgRepositoryImpl
                         val gzip = raw.read() == 0x1f && raw.read() == 0x8b
                         raw.reset()
                         (if (gzip) GZIPInputStream(raw) else raw).use { stream ->
-                            xmltvParser.parse(GuideByteLimit(stream, MAX_GUIDE_BYTES), keep = { it in ids }) { programme ->
+                            xmltvParser.parse(GuideByteLimit(stream, MAX_GUIDE_BYTES), matcher::match, matcher::onChannel) { programme ->
                                 if (accepted >= MAX_EPG_ROWS || programme.stopSec <= earliest || programme.startSec >= latest || programme.stopSec <= programme.startSec) return@parse
                                 accepted++
                                 batch +=
