@@ -307,6 +307,10 @@ internal fun TvMenu(
                 }
             }
             "Number" -> selected?.let { channel ->
+                Text(
+                    "This number applies in All channels. Saved groups use their own order.",
+                    color = StrixPalette.Muted,
+                )
                 Text(message, color = StrixPalette.Muted)
                 MenuField(numberText, { numberText = it }, { hideKeyboard() })
                 GlassButton("Save number", { if(vm.setChannelNumber(channel,numberText)) { hideKeyboard(); page = "Channel" } })

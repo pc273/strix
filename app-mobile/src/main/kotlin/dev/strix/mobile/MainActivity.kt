@@ -203,8 +203,17 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { if (!busy) action() }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
     }
-    private fun showChannels(list: ListView, channels: List<Channel>, move: ((String,String) -> Unit)? = null,
-        selected: Set<String>? = null, onOptions: ((Channel) -> Unit)? = null, discoveryCounts: Map<String, Int> = emptyMap(), click: (Channel) -> Unit) {
+
+    private fun showChannels(
+        list: ListView,
+        channels: List<Channel>,
+        move: ((String, String) -> Unit)? = null,
+        selected: Set<String>? = null,
+        onOptions: ((Channel) -> Unit)? = null,
+        discoveryCounts: Map<String, Int> = emptyMap(),
+        groupNumbers: Boolean = false,
+        click: (Channel) -> Unit,
+    ) {
         val favourites = prefs.favourites.toHashSet()
         val sources = prefs.sourceGroups.values.flatMap { ids -> ids.map { it to ids.size } }.toMap()
         list.divider = android.graphics.drawable.ColorDrawable(contentBackground); list.dividerHeight = dp(4)
@@ -235,7 +244,8 @@ class MainActivity : ComponentActivity() {
                     addView(TextView(this@MainActivity).apply { text="⋮"; textSize=26f; gravity=Gravity.CENTER; setTextColor(accent); isFocusable=false; contentDescription="Channel options" }, LinearLayout.LayoutParams(dp(44),dp(48)))
                     addView(TextView(this@MainActivity).apply { text="≡"; textSize=25f; gravity=Gravity.CENTER; setTextColor(muted); isFocusable=false; contentDescription="Drag to reorder channel" }, LinearLayout.LayoutParams(dp(44),dp(48)))
                 }
-                val c = prefs.numbered(getItem(position))
+                val item = getItem(position)
+                val c = if (groupNumbers) item else prefs.numbered(item)
                 val checked = selected?.contains(c.id.value) == true
                 row.isActivated = checked
                 (row.getChildAt(0) as TextView).apply {
@@ -641,7 +651,7 @@ class MainActivity : ComponentActivity() {
             val move:((String,String)->Unit)?=if(saved && query.text.isBlank() && !selecting) ::setOrder else null
             val options:((Channel)->Unit)?=if(selecting)null else {c -> if(!busy)channelOptions(c,{home()},{load()})}
             val first=list.firstVisiblePosition;val top=list.getChildAt(0)?.top ?: 0
-            showChannels(list,displayed,move,if(selecting)selected else null,options){c ->
+            showChannels(list, displayed, move, if (selecting) selected else null, options, groupNumbers = saved) { c ->
                 if(!busy){if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);draw()}else play(c,false,{home()})}
             }
             list.setSelectionFromTop(first,top)
@@ -651,8 +661,17 @@ class MainActivity : ComponentActivity() {
             selecting=false;selected.clear();homeQuery=query.text.toString().trim()
             task("Loading channels…") {
                 val q=homeQuery;val chosen=prefs.groups.firstOrNull{it.key==groupKey}
-                displayed=if(chosen!=null || favouritesOnly)groupChannels(chosen?.ids ?: prefs.favourites).filter{q.isBlank() || it.label.contains(q,true)}
-                    else (repository.observeChannels(q.takeIf{it.isNotBlank()}).first()+prefs.library.filter{q.isBlank() || it.label.contains(q,true)}).distinctBy{it.id}
+                displayed =
+                    if (chosen != null || favouritesOnly) {
+                        val members = groupChannels(chosen?.ids ?: prefs.favourites)
+                        ChannelNumbers.forGroup(members.asSequence()).filter {
+                            q.isBlank() || it.label.contains(q, true)
+                        }
+                    } else {
+                        val imported = repository.observeChannels(q.takeIf { it.isNotBlank() }).first()
+                        val savedAddons = prefs.library.filter { q.isBlank() || it.label.contains(q, true) }
+                        (imported + savedAddons).distinctBy { it.id }
+                    }
                 draw()
                 status.text = when {
                     credentials.current() == null -> "Add a source in Settings or sync with your TV."
@@ -1059,7 +1078,9 @@ class MainActivity : ComponentActivity() {
         val key = ChannelNumbers.key(c)
         val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.numbered(c).remoteNumber.takeIf{it>0}?.toString().orEmpty()); hint="1–99999" }
         val dialog = AlertDialog.Builder(this).setTitle("Remote number · ${c.label}").setView(input)
-            .setMessage("Custom numbers take priority over playlist numbers. A displaced playlist channel can be assigned another number.")
+            .setMessage(
+                "Custom numbers take priority in All channels. Favourites and custom groups use their saved order.",
+            )
             .setNegativeButton("Cancel",null).setNeutralButton("Reset"){_,_->prefs.channelNumbers=prefs.channelNumbers-key;returnTo()}.setPositiveButton("Save",null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val n = input.text.toString().toIntOrNull()

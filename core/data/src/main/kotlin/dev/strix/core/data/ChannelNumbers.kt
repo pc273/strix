@@ -5,6 +5,15 @@ import org.json.JSONObject
 
 object ChannelNumbers {
     const val MAX = 5000
+
+    /** Number the available members in saved order without changing their catalogue numbers. */
+    fun forGroup(channels: Sequence<Channel>): List<Channel> =
+        channels
+            .mapIndexed { index, channel ->
+                val number = index + 1
+                if (channel.remoteNumber == number) channel else channel.copy(customRemoteNumber = number)
+            }.toList()
+
     fun key(c: Channel): String {
         val id = c.id.value
         val index = if (id.startsWith("m3u:")) id.split(':', limit = 3).getOrNull(1)?.toIntOrNull() else null

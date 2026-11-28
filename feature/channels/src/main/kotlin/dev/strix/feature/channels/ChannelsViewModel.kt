@@ -113,7 +113,12 @@ class ChannelsViewModel
                     if (number == null) {
                         flowOf<String?>(null)
                     } else {
-                        flow { emit(channelRepository.channelByNumber(number)?.label) }
+                        flow {
+                            val channel =
+                                savedChannelByNumber(selectedCategory.value, number)
+                                    ?: channelRepository.channelByNumber(number)
+                            emit(channel?.label)
+                        }
                     }
                 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
@@ -173,11 +178,18 @@ class ChannelsViewModel
             val indexed = saved.associateBy { it.id }
             val requested = ids.map(::ChannelId)
             val imported = channelRepository.channelsByIds(requested.filterNot(indexed::containsKey))
-            val rows = requested.mapNotNull { id -> indexed[id]?.let(preferences::numbered) ?: imported[id] }
-                .distinctBy { it.id }
+            val members = requested.asSequence().mapNotNull { id -> indexed[id] ?: imported[id] }.distinctBy { it.id }
+            val rows = ChannelNumbers.forGroup(members)
             groupCache = GroupCache(ids, revision, saved, rows)
             return rows
         }
+
+        private suspend fun savedChannelByNumber(
+            category: String?,
+            number: Int,
+        ): Channel? =
+            if (category != null && isSavedGroup(category)) savedChannels(category).getOrNull(number - 1) else null
+
         fun saveAddon(channel: Channel, favourite: Boolean): Boolean {
             if (channel.streamUrl.startsWith("addon:")) {
                 val next = (library.value + channel).distinctBy { it.id }
@@ -665,22 +677,34 @@ class ChannelsViewModel
         }
 
         /**
-         * Resolves a typed keypad [number] to its channel and opens it fullscreen. If the
-         * channel isn't in the current category the view switches to "Toutes" (where its
-         * row index is its fixed number − 1); otherwise it stays and uses the in-category
-         * position. Runs entirely on [viewModelScope] so nothing in the UI can cancel it.
+         * Tune by position in an active saved group, then fall back to catalogue numbering.
+         * Keep the target's row position so Back can restore focus from fullscreen.
          */
         fun zap(number: Int) {
             viewModelScope.launch {
+                val current = selectedCategory.value
+                val saved = savedChannelByNumber(current, number)
+                if (saved != null) {
+                    query.value = ""
+                    openFullscreen(saved, number - 1)
+                    return@launch
+                }
                 val target = channelRepository.channelByNumber(number) ?: return@launch
                 if (target.channelNumber <= 0) {
                     val group = if (homeListVisibility.value.favourites && target.id.value in favouriteIds.value) FAVOURITES
                         else customGroups.firstOrNull { target.id.value in it.ids }?.key
-                    if (group != null) { selectedCategory.value = group; query.value = ""; openFullscreen(target, savedChannels(group).indexOfFirst { it.id == target.id }.coerceAtLeast(0)) }
-                    else { openFullscreen(target, 0); mutableLanding.value = null }
+                    if (group != null) {
+                        selectedCategory.value = group
+                        query.value = ""
+                        val rows = savedChannels(group)
+                        val index = rows.indexOfFirst { it.id == target.id }
+                        openFullscreen(rows.getOrNull(index) ?: target, index.coerceAtLeast(0))
+                    } else {
+                        openFullscreen(target, 0)
+                        mutableLanding.value = null
+                    }
                     return@launch
                 }
-                val current = selectedCategory.value
                 val fav = if (isSavedGroup(current)) savedChannels(current) else emptyList()
                 val leaveCategory = current != null && if (isSavedGroup(current)) fav.none { it.id == target.id } else target.category != current
                 if (!homeListVisibility.value.allChannels && (current == null || leaveCategory)) {
@@ -700,7 +724,8 @@ class ChannelsViewModel
                     }
                 if (newCategory != current) selectedCategory.value = newCategory
                 query.value = ""
-                openFullscreen(target, index)
+                val numbered = if (isSavedGroup(newCategory)) fav.getOrNull(index) ?: target else target
+                openFullscreen(numbered, index)
             }
         }
 

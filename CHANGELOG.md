@@ -7,6 +7,7 @@
 - Let fullscreen playback start before loading Now/Next. After a channel refresh, wait for the TV to settle before downloading the guide in the background.
 - On TV, play a source, reorder backups, or add an IPTV or addon backup from one Sources screen. Hold OK in fullscreen to open it.
 - Press OK on a TV guide row to watch that channel. Strix can open the guide from the remote’s Guide key on devices that deliver it to the app.
+- Number IPTV and addon channels from 1 in Favourites and custom groups. Use the remote keypad to tune by position in the active group.
 
 ## 0.7.9 — TV playback and remote controls
 

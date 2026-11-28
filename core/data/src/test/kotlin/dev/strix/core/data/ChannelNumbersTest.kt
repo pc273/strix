@@ -24,4 +24,21 @@ class ChannelNumbersTest {
         val same = channel.copy(id=ChannelId("m3u:0:example:def"),number=13,channelNumber=2)
         assertTrue(ChannelNumbers.importExisting(emptyMap(), listOf(channel,same)).isEmpty())
     }
+
+    @Test
+    fun numbersMixedGroupsInSavedOrderAndRetainsGlobalNumbers() {
+        val iptv = channel.copy(customRemoteNumber = 42)
+        val addon = Channel(ChannelId("addon:test:tv:1"), "Addon", "addon:test:tv:1")
+        val anotherIptv = channel.copy(id = ChannelId("m3u:0:other:abc"), name = "Other", number = 72)
+
+        val group = ChannelNumbers.forGroup(sequenceOf(iptv, addon, anotherIptv))
+        assertEquals(listOf(iptv.id, addon.id, anotherIptv.id), group.map { it.id })
+        assertEquals(listOf(1, 2, 3), group.map { it.remoteNumber })
+        assertEquals(listOf(42, 0, 72), listOf(iptv, addon, anotherIptv).map { it.remoteNumber })
+        assertEquals(listOf(12, 0, 72), group.map { it.playlistRemoteNumber })
+
+        val favourites = ChannelNumbers.forGroup(sequenceOf(addon, iptv))
+        assertEquals(listOf(addon.id, iptv.id), favourites.map { it.id })
+        assertEquals(listOf(1, 2), favourites.map { it.remoteNumber })
+    }
 }
