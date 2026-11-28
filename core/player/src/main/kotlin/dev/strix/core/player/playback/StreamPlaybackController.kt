@@ -1,9 +1,11 @@
 package dev.strix.core.player.playback
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import dev.strix.core.model.PlaybackOption
@@ -71,7 +73,7 @@ class StreamPlaybackController(
                     mutablePicture.value = Picture.Connecting
                     lastProgress = SystemClock.elapsedRealtime()
                 }
-                Player.STATE_ENDED -> recover()
+                Player.STATE_ENDED -> recover("stream_ended")
             }
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -80,7 +82,11 @@ class StreamPlaybackController(
                 if (reportedReference != ref) { reportedReference = ref; runCatching { onWorkingReference?.invoke(ref) } }
             }
         }
-        override fun onPlayerError(error: PlaybackException) { recover() }
+        override fun onPlayerError(error: PlaybackException) {
+            val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            val reason = error.errorCodeName
+            recover(if (httpStatus == null) reason else "$reason HTTP $httpStatus")
+        }
     }
 
     private var watchdog: Job? = null
@@ -112,7 +118,7 @@ class StreamPlaybackController(
                     applySpeed(next)
                 }
                 val stallLimit = if (!reachedReady && hasAlternatives()) minOf(unavailableTimeoutMs, STARTUP_FALLBACK_MS) else unavailableTimeoutMs
-                if (now - lastProgress > stallLimit) recover()
+                if (now - lastProgress > stallLimit) recover("no_playback_progress")
             }
         }
     }
@@ -228,9 +234,14 @@ class StreamPlaybackController(
         }
     }
 
-    private fun recover() {
+    private fun recover(reason: String) {
         val failed = active ?: return
-        if (recovering || deferRetryIfPaused()) return
+        if (recovering) return
+        // Error messages and throwables can contain credentials from the stream URL.
+        if (!retryOnResume) {
+            Log.w(TAG, "Live stream recovery: $reason, foreground=$activeApp, started=$reachedReady")
+        }
+        if (deferRetryIfPaused()) return
         recovering = true
         stopWatchdog()
         val id = generation
@@ -327,6 +338,7 @@ class StreamPlaybackController(
     }
 
     private companion object {
+        const val TAG = "StrixPlayback"
         const val RESOLVE_TIMEOUT_MS = 12_000L
         const val STARTUP_FALLBACK_MS = 8_000L
     }
