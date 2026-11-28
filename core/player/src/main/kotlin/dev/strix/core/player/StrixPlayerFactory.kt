@@ -1,16 +1,21 @@
 package dev.strix.core.player
 
 import android.content.Context
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.source.MediaSource
 import dev.strix.core.model.PlaybackOption
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.strix.core.player.config.AbrConfig
@@ -38,9 +43,9 @@ interface StrixPlayerFactory {
      * smaller buffer for a faster first frame and a lower memory ceiling on the low-RAM
      * TV, while still cushioning live-stream jitter.
      */
-    fun createPreview(): ExoPlayer
+    fun createPreview(smoothStartup: Boolean = false): ExoPlayer
 
-    fun mediaSource(option: PlaybackOption, fastFallback: Boolean = false): MediaSource
+    fun mediaSource(option: PlaybackOption, fastFallback: Boolean = false, startupTune: Boolean = false): MediaSource
 }
 
 @UnstableApi
@@ -67,13 +72,14 @@ class DefaultStrixPlayerFactory
         private val dataSourceFactory by lazy { OkHttpDataSource.Factory(streamingClient) }
         private val fastFallbackPolicy = DefaultLoadErrorHandlingPolicy(1)
 
-        override fun mediaSource(option: PlaybackOption, fastFallback: Boolean): MediaSource {
+        override fun mediaSource(option: PlaybackOption, fastFallback: Boolean, startupTune: Boolean): MediaSource {
             val factory = if (option.headers.isEmpty()) dataSourceFactory else
                 OkHttpDataSource.Factory(streamingClient).setDefaultRequestProperties(option.headers)
             val item = MediaItem.Builder().setUri(option.url)
                 .setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                     .setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
             option.mimeType?.let { item.setMimeType(it) }
+            if (startupTune) item.setTag(StartupTune)
             val sourceFactory = DefaultMediaSourceFactory(factory)
             if (fastFallback) sourceFactory.setLoadErrorHandlingPolicy(fastFallbackPolicy)
             return sourceFactory.createMediaSource(item.build())
@@ -81,23 +87,9 @@ class DefaultStrixPlayerFactory
 
         override fun create(): ExoPlayer = build(bufferConfig)
 
-        override fun createPreview(): ExoPlayer = build(TvBufferConfig.preview)
+        override fun createPreview(smoothStartup: Boolean): ExoPlayer = build(TvBufferConfig.preview, smoothStartup)
 
-        private fun build(buffer: TvBufferConfig): ExoPlayer {
-            val loadControl =
-                DefaultLoadControl
-                    .Builder()
-                    .setBufferDurationsMs(
-                        buffer.minBufferMs,
-                        buffer.maxBufferMs,
-                        buffer.bufferForPlaybackMs,
-                        buffer.bufferForPlaybackAfterRebufferMs,
-                    ).setPrioritizeTimeOverSizeThresholds(false)
-                    .setTargetBufferBytes(32 * 1024 * 1024)
-                    // second arg retainBackBufferFromKeyframe = true
-                    .setBackBuffer(buffer.backBufferMs, true)
-                    .build()
-
+        private fun build(buffer: TvBufferConfig, smoothStartup: Boolean = false): ExoPlayer {
             val trackSelector =
                 DefaultTrackSelector(
                     context,
@@ -111,7 +103,7 @@ class DefaultStrixPlayerFactory
 
             return ExoPlayer
                 .Builder(context)
-                .setLoadControl(loadControl)
+                .setLoadControl(StrixLoadControl(buffer, smoothStartup))
                 .setTrackSelector(trackSelector)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .build()
@@ -122,3 +114,43 @@ class DefaultStrixPlayerFactory
             const val STREAM_READ_TIMEOUT_SECONDS = 30L
         }
     }
+
+private object StartupTune
+
+@UnstableApi
+private class StrixLoadControl(
+    buffer: TvBufferConfig,
+    private val smoothStartup: Boolean,
+) : DefaultLoadControl(
+    DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+    buffer.minBufferMs, buffer.minBufferMs,
+    buffer.maxBufferMs, buffer.maxBufferMs,
+    buffer.bufferForPlaybackMs, buffer.bufferForPlaybackMs,
+    buffer.bufferForPlaybackAfterRebufferMs, buffer.bufferForPlaybackAfterRebufferMs,
+    /* targetBufferBytes = */ 32 * 1024 * 1024,
+    /* prioritizeTimeOverSizeThresholds = */ false,
+    /* prioritizeTimeOverSizeThresholdsForLocalPlayback = */ false,
+    buffer.backBufferMs,
+    /* retainBackBufferFromKeyframe = */ true,
+) {
+    private val period = Timeline.Period()
+    private val window = Timeline.Window()
+
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        if (!super.shouldStartPlayback(parameters)) return false
+        if (!smoothStartup || parameters.rebuffering || parameters.timeline.isEmpty) return true
+
+        val windowIndex = parameters.timeline.getPeriodByUid(parameters.mediaPeriodId.periodUid, period).windowIndex
+        val item = parameters.timeline.getWindow(windowIndex, window).mediaItem
+        if (item.localConfiguration?.tag !== StartupTune) return true
+
+        // Follow Media3's live-offset bound so short live windows can still start.
+        val requiredUs = if (parameters.targetLiveOffsetUs == C.TIME_UNSET) STARTUP_BUFFER_US
+            else minOf(STARTUP_BUFFER_US, parameters.targetLiveOffsetUs / 2)
+        return Util.getPlayoutDurationForMediaDuration(parameters.bufferedDurationUs, parameters.playbackSpeed) >= requiredUs
+    }
+
+    private companion object {
+        const val STARTUP_BUFFER_US = 2_500_000L
+    }
+}

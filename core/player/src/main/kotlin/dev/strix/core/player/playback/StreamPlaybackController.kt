@@ -22,7 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class StreamPlaybackController(
     val player: ExoPlayer,
     private val scope: CoroutineScope,
-    private val mediaSource: (PlaybackOption, Boolean) -> MediaSource,
+    private val mediaSource: (PlaybackOption, Boolean, Boolean) -> MediaSource,
     private val unavailableTimeoutMs: Long = 15_000L,
 ) {
     enum class Picture { Connecting, Playing, Unavailable }
@@ -42,6 +42,7 @@ class StreamPlaybackController(
     private var active: PlaybackOption? = null
     private var activeReference: String? = null
     private var onWorkingReference: ((String) -> Unit)? = null
+    private var bufferNextSourceForStartup = false
     private var reportedReference: String? = null
     private val tried = HashSet<Pair<String, Map<String, String>>>()
     private var retryCount = 0
@@ -131,6 +132,7 @@ class StreamPlaybackController(
         resolve: suspend (String) -> List<PlaybackOption>,
         onWorking: ((String) -> Unit)? = null,
         explicitTune: Boolean = false,
+        startupTune: Boolean = false,
     ) {
         if (requestKey == key) {
             if (explicitTune && (mutablePicture.value == Picture.Unavailable || !wantsPlayback)) togglePlayPause()
@@ -140,14 +142,15 @@ class StreamPlaybackController(
         referenceProvider = references
         resolver = resolve
         onWorkingReference = onWorking
-        restart()
+        restart(startupTune)
     }
 
     fun retry() { if (key != null) restart() }
 
-    private fun restart() {
+    private fun restart(startupTune: Boolean = false) {
         val id = ++generation
         job?.cancel()
+        bufferNextSourceForStartup = startupTune
         stopWatchdog()
         active = null
         recovering = true
@@ -197,12 +200,14 @@ class StreamPlaybackController(
     private fun hasAlternatives(): Boolean = optionIndex < options.size || refIndex < refs.size
 
     private fun start(candidate: PlaybackOption): Boolean {
+        val startupTune = bufferNextSourceForStartup
+        bufferNextSourceForStartup = false
         active = null
         player.stop()
         applySpeed(1f)
         slowTicks = 0
         return try {
-            player.setMediaSource(mediaSource(candidate, hasAlternatives()))
+            player.setMediaSource(mediaSource(candidate, hasAlternatives(), startupTune))
             active = candidate
             retryCount = 0
             recovering = false
@@ -292,6 +297,7 @@ class StreamPlaybackController(
         referenceProvider = null
         resolver = null
         onWorkingReference = null
+        bufferNextSourceForStartup = false
         player.stop()
         applySpeed(1f)
         mutablePicture.value = Picture.Connecting

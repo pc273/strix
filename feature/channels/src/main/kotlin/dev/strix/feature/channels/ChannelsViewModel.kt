@@ -85,7 +85,11 @@ class ChannelsViewModel
         private val addonClient: AddonClient,
         val preferences: TvPreferences,
     ) : ViewModel() {
-        private val controller = StreamPlaybackController(playerFactory.createPreview(), viewModelScope, playerFactory::mediaSource)
+        private val controller = StreamPlaybackController(
+            playerFactory.createPreview(smoothStartup = true),
+            viewModelScope,
+            playerFactory::mediaSource,
+        )
 
         /** The single ExoPlayer instance the UI binds its PlayerView to. */
         val player: ExoPlayer get() = controller.player
@@ -519,7 +523,7 @@ class ChannelsViewModel
                             else saved ?: pagingRepository.firstChannel()
                         if (target != null) {
                             val index = if (group.isNotEmpty()) group.indexOf(target) else target.channelNumber - 1
-                            openFullscreen(target, index.coerceAtLeast(0))
+                            openFullscreen(target, index.coerceAtLeast(0), startupTune = true)
                             if (group.isEmpty() && !visibility.allChannels) mutableLanding.value = null
                         }
                     }
@@ -540,7 +544,7 @@ class ChannelsViewModel
             }
         }
 
-        private fun playChannel(channel: Channel, explicitTune: Boolean = false) {
+        private fun playChannel(channel: Channel, explicitTune: Boolean = false, startupTune: Boolean = false) {
             playingId.value = channel.id
             controller.play(channel.id.value,
                 references = {
@@ -557,6 +561,7 @@ class ChannelsViewModel
                 },
                 onWorking = { preferences.remember(channel, it) },
                 explicitTune = explicitTune,
+                startupTune = startupTune,
             )
         }
 
@@ -581,11 +586,12 @@ class ChannelsViewModel
         fun openFullscreen(
             channel: Channel,
             listIndex: Int,
+            startupTune: Boolean = false,
         ) {
             focusedChannel.value = channel
             if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
             mutableLanding.value = PendingLanding(listIndex, channel.id.value)
-            playChannel(channel, explicitTune = true)
+            playChannel(channel, explicitTune = true, startupTune = startupTune)
             mutableMode.value = ScreenMode.Fullscreen
         }
 
