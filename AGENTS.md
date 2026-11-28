@@ -42,8 +42,9 @@ Use the Gradle wrapper with JDK 17 and Android SDK platform 36 to match [CI](.gi
 ```
 
 - Add focused regression coverage for behavior the existing suite misses. Use the relevant module's `ktlintCheck` and `detekt` tasks when changing Kotlin. Match the checks to the scope of the change.
+- For a bug, reproduce the reported sequence when possible and trace the first failure before choosing a fix. Check the relevant code paths, lifecycle events, requests, or timings. Verify the original sequence again after the fix. If the trigger is still unknown, state what was reproduced and what evidence is missing.
 - Verify TV behavior with remote input. For playback and navigation changes, cover the relevant sequence from cold launch, channel stepping or number entry, Back and focus restore, standby and return, or a failed source becoming available again.
-- For intermittent playback failures, capture `adb logcat -d -s StrixPlayback:W` near the failure. Use the reason and foreground state to distinguish a stream error from playback that stopped making progress.
+- For intermittent playback failures, use `adb logcat -d -s StrixPlayback:W` on an emulator or a device with ADB. Prefer temporary or debug-only instrumentation for investigations. A simulated provider failure can verify recovery and still leave the original device failure unconfirmed.
 - For performance changes, compare builds on the same device or AVD with the same playlist and network conditions. Use the [startup benchmark](.github/workflows/benchmark.yml) and [controlled playback fixture](.github/workflows/benchmark-playback.yml) where applicable.
 - Measure what the change affects. For tuning, capture first picture and time to stable playback. For repeated channel changes, capture switch latency and stalls. For memory claims, record process PSS at comparable stages. Report the build, conditions, sample count, and what still needs checking on physical hardware.
 
@@ -51,5 +52,6 @@ Use the Gradle wrapper with JDK 17 and Android SDK platform 36 to match [CI](.gi
 
 - Keep commits small and buildable. Group one coherent behavior change with its related tests and documentation. Use Conventional Commits such as `fix(player): retry the last channel after wake` or `perf(addons): defer stream resolution until fallback`.
 - Review the staged diff. Keep unrelated working changes, formatting churn, and generated output out of the commit. Split independent fixes, refactors, and release metadata into their own commits.
-- For a release, update the shared `version.properties` and the matching section in [CHANGELOG.md](CHANGELOG.md) together. A version bump pushed to the default branch triggers the [signed release workflow](.github/workflows/release.yml). Preserve application IDs and signing for in-place upgrades.
+- Add user-facing features, fixes, and performance changes to **Unreleased** in [CHANGELOG.md](CHANGELOG.md) as they land. Keep entries about the behavior users will see.
+- When preparing a release, move the relevant **Unreleased** entries into a matching version section and update both fields in the shared `version.properties` in the same release commit. A version bump pushed to the default branch triggers the [signed release workflow](.github/workflows/release.yml). Preserve application IDs and signing for in-place upgrades.
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for the public contribution workflow.
