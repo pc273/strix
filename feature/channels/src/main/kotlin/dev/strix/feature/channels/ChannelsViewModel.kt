@@ -607,6 +607,8 @@ class ChannelsViewModel
 
         fun togglePlayPause() = controller.togglePlayPause()
 
+        fun retryPlayback() = controller.retry()
+
         fun onAppPaused() = controller.pause()
 
         fun onAppResumed() = controller.resume()

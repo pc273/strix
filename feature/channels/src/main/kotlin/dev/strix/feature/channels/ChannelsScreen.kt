@@ -419,6 +419,7 @@ fun ChannelsScreen(
             focus = fullscreenFocus,
             onBack = { viewModel.exitFullscreen(); if (landing == null) restoreFocus++ },
             onPlayPause = viewModel::togglePlayPause,
+            onRetry = viewModel::retryPlayback,
             onChannelStep = viewModel::cycleChannel,
             onOptions = { if (viewModel.focused() != null) { streamMenu = true; channelMenu = false; menu = true } },
         )

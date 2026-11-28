@@ -49,6 +49,7 @@ class StreamPlaybackController(
     private var recovering = false
     private var wantsPlayback = true
     private var activeApp = true
+    private var retryOnResume = false
     private var targetBufferMs = 10_000L
     private var lastProgress = SystemClock.elapsedRealtime()
     private var lastPosition = 0L
@@ -150,6 +151,7 @@ class StreamPlaybackController(
     private fun restart(startupTune: Boolean = false) {
         val id = ++generation
         job?.cancel()
+        retryOnResume = false
         bufferNextSourceForStartup = startupTune
         stopWatchdog()
         active = null
@@ -179,7 +181,7 @@ class StreamPlaybackController(
     }
 
     private suspend fun advance(id: Long) {
-        while (id == generation) {
+        while (id == generation && !deferRetryIfPaused()) {
             while (optionIndex < options.size) {
                 val candidate = options[optionIndex++]
                 if (!tried.add(candidate.url to candidate.headers)) continue
@@ -228,7 +230,7 @@ class StreamPlaybackController(
 
     private fun recover() {
         val failed = active ?: return
-        if (recovering) return
+        if (recovering || deferRetryIfPaused()) return
         recovering = true
         stopWatchdog()
         val id = generation
@@ -236,7 +238,7 @@ class StreamPlaybackController(
         job = scope.launch {
             // Exit the listener callback before mutating the player again.
             delay(100)
-            if (id != generation) return@launch
+            if (id != generation || deferRetryIfPaused()) return@launch
             if (retryCount == 0 && refs.size == 1 && activeReference?.startsWith("addon:") == false) {
                 val ok = start(failed)
                 retryCount = 1
@@ -247,6 +249,13 @@ class StreamPlaybackController(
             mutablePicture.value = Picture.Connecting
             advance(id)
         }
+    }
+
+    private fun deferRetryIfPaused(): Boolean {
+        if (activeApp) return false
+        // Start a fresh tune on return if recovery was interrupted in the background.
+        retryOnResume = true
+        return true
     }
 
     private fun unavailable() {
@@ -268,7 +277,7 @@ class StreamPlaybackController(
     }
 
     fun togglePlayPause() {
-        if (mutablePicture.value == Picture.Unavailable) { retry(); return }
+        if (mutablePicture.value == Picture.Unavailable || retryOnResume) { retry(); return }
         wantsPlayback = !wantsPlayback
         lastProgress = SystemClock.elapsedRealtime()
         player.playWhenReady = wantsPlayback && activeApp
@@ -280,9 +289,15 @@ class StreamPlaybackController(
         player.pause()
     }
     fun resume() {
+        if (activeApp) return
         activeApp = true
+        if (!wantsPlayback) return
+        if (retryOnResume || mutablePicture.value == Picture.Unavailable) {
+            retry()
+            return
+        }
         lastProgress = SystemClock.elapsedRealtime()
-        if (active != null && wantsPlayback) player.play()
+        if (active != null) player.play()
         startWatchdog()
     }
     fun stop() {
@@ -297,6 +312,7 @@ class StreamPlaybackController(
         referenceProvider = null
         resolver = null
         onWorkingReference = null
+        retryOnResume = false
         bufferNextSourceForStartup = false
         player.stop()
         applySpeed(1f)

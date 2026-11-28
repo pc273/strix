@@ -10,6 +10,7 @@
     <string name="channels_no_programme">Programme indisponible</string>
     <string name="channels_up_next">Puis · %1$s</string>
     <string name="channels_channel_unavailable">Chaîne indisponible</string>
+    <string name="channels_retry_with_ok">Appuyez sur OK pour réessayer</string>
     <string name="channels_keypad_tuning">→ %1$s</string>
     <string name="channels_refresh_failed">Impossible d\'actualiser les chaînes</string>
 

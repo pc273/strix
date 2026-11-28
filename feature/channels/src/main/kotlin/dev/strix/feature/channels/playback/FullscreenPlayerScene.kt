@@ -9,7 +9,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -39,6 +41,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -63,8 +68,8 @@ import kotlinx.coroutines.delay
  * expanded — nothing is re-measured per frame, so the morph is smooth on a 2 GB TV and
  * only this subtree recomposes during it. One surface throughout = no black flash.
  *
- * When expanded, OK and the D-pad reveal the [PlayerOverlay] with the channel and
- * now/next programme info. Back hides the overlay or returns to the channel list.
+ * When expanded, OK shows the [PlayerOverlay] or retries an unavailable channel.
+ * Back hides the overlay or returns to the channel list.
  */
 @UnstableApi
 @Composable
@@ -83,6 +88,7 @@ fun FullscreenPlayerScene(
     focus: FocusRequester,
     onBack: () -> Unit,
     onPlayPause: () -> Unit,
+    onRetry: () -> Unit,
     onChannelStep: (Boolean) -> Unit = {},
     onOptions: () -> Unit = {},
 ) {
@@ -133,11 +139,13 @@ fun FullscreenPlayerScene(
     if (expanded && !menuOpen && picture != Picture.Playing) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (picture == Picture.Unavailable) {
-                Text(
-                    text = stringResource(R.string.channels_channel_unavailable),
-                    color = StrixPalette.Muted,
-                    fontSize = 16.sp,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(stringResource(R.string.channels_channel_unavailable), color = StrixPalette.Muted, fontSize = 16.sp)
+                    Text(stringResource(R.string.channels_retry_with_ok), color = StrixPalette.Muted, fontSize = 14.sp)
+                }
             } else {
                 LoadingSpinner()
             }
@@ -162,10 +170,22 @@ fun FullscreenPlayerScene(
     if (expanded && !menuOpen) {
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         val current = channel
+        val retrySemantics = if (picture == Picture.Unavailable) {
+            val status = stringResource(R.string.channels_channel_unavailable)
+            val hint = stringResource(R.string.channels_retry_with_ok)
+            Modifier.semantics {
+                contentDescription = "$status. $hint"
+                onClick {
+                    onRetry()
+                    true
+                }
+            }
+        } else Modifier
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
+                    .then(retrySemantics)
                     .focusRequester(focus)
                     .onFocusChanged { if (!it.isFocused) okDownTime = -1L }
                     .focusable()
@@ -177,8 +197,11 @@ fun FullscreenPlayerScene(
                                 val matchesDown = okDownTime == native.downTime
                                 okDownTime = -1L
                                 if (matchesDown && !native.isCanceled) {
-                                    if (native.eventTime - native.downTime >= 500L) onOptions()
-                                    else showOverlay()
+                                    when {
+                                        native.eventTime - native.downTime >= 500L -> onOptions()
+                                        picture == Picture.Unavailable -> onRetry()
+                                        else -> showOverlay()
+                                    }
                                 }
                             }
                             return@onKeyEvent true
