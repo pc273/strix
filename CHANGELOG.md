@@ -1,5 +1,12 @@
 # Strix changelog
 
+## Unreleased
+
+- Buffer a little more video on the first automatic fullscreen tune to reduce early stalls on TV.
+- Retry the last channel automatically on wake if it failed. Press OK on an unavailable channel to retry it directly.
+- Use the remote’s dedicated CH+ and CH− buttons to switch channels in fullscreen.
+- Record why live playback recovery starts in the Android log without including stream URLs.
+
 ## 0.7.8 — TV startup and setup
 
 - Tune the startup channel immediately in fullscreen. The channel list warms up after 15 seconds of continuous playback or loads as soon as you open it. Channel stepping and number entry work while the list is loading.
