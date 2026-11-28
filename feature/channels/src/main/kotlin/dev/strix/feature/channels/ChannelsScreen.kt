@@ -1,8 +1,7 @@
 package dev.strix.feature.channels
 
+import android.view.KeyEvent.KEYCODE_GUIDE
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,8 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,6 +41,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -250,6 +251,16 @@ fun ChannelsScreen(
                 // Remote keypad: digits anywhere (except while typing a search) buffer a
                 // channel number; OK commits it, Back/Del edits it.
                 .onPreviewKeyEvent { event ->
+                    if (event.nativeKeyEvent.keyCode == KEYCODE_GUIDE) {
+                        if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                            keyboard?.hide()
+                            viewModel.keypad.clear()
+                            if (menu) viewModel.stopAddonBrowse()
+                            menu = false
+                            onOpenGuide()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     if (event.key == keypadConfirm) {
                         if (event.type == KeyEventType.KeyUp) keypadConfirm = null
                         return@onPreviewKeyEvent true

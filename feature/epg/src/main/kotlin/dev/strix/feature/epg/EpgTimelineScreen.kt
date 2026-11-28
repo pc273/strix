@@ -1,7 +1,7 @@
 package dev.strix.feature.epg
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -59,12 +60,13 @@ import kotlin.math.roundToInt
 /**
  * Program guide: channels down, clock across. Channels page in via the keyset source;
  * each row loads its programmes for the shared window and positions them proportionally
- * on the time axis. A primary-coloured line marks "now". D-pad scrolls the rows; Back exits.
+ * on the time axis. A primary-coloured line marks "now". OK tunes the focused channel; Back exits.
  */
 @Composable
 fun EpgTimelineScreen(
     viewModel: EpgTimelineViewModel,
     onBack: () -> Unit,
+    onTuneChannel: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val channels = viewModel.channels.collectAsLazyPagingItems()
@@ -132,6 +134,7 @@ fun EpgTimelineScreen(
                         durationSec = durationSec,
                         nowSec = viewModel.nowSec(),
                         focusRequester = if (index == 0) firstRowFocus else null,
+                        onTune = { onTuneChannel(channel) },
                     )
                 }
             }
@@ -171,6 +174,7 @@ private fun EpgRow(
     durationSec: Long,
     nowSec: Long,
     focusRequester: FocusRequester?,
+    onTune: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     Row(
@@ -181,11 +185,16 @@ private fun EpgRow(
                 .height(ROW_HEIGHT.dp)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .onFocusChanged { focused = it.isFocused }
-                .focusable()
+                .clickable(role = Role.Button, onClick = onTune)
                 .then(if (focused) Modifier.glass(RoundedCornerShape(10.dp)) else Modifier),
     ) {
         Column(modifier = Modifier.width(LABEL_WIDTH.dp).padding(horizontal = 12.dp)) {
-            Text(channel.channelNumber.toString(), color = StrixPalette.Muted, fontSize = 12.sp, maxLines = 1)
+            Text(
+                text = channel.remoteNumber.takeIf { it > 0 }?.toString() ?: "—",
+                color = StrixPalette.Muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
             Text(
                 channel.label,
                 color = StrixPalette.OnBackground,

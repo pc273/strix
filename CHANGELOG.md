@@ -6,6 +6,7 @@
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.
 - Let fullscreen playback start before loading Now/Next. After a channel refresh, wait for the TV to settle before downloading the guide in the background.
 - On TV, play a source, reorder backups, or add an IPTV or addon backup from one Sources screen. Hold OK in fullscreen to open it.
+- Press OK on a TV guide row to watch that channel. Strix can open the guide from the remote’s Guide key on devices that deliver it to the app.
 
 ## 0.7.9 — TV playback and remote controls
 

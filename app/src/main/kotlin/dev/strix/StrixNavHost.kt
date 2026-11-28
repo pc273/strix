@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -12,6 +13,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.strix.core.designsystem.theme.StrixTheme
 import dev.strix.feature.channels.ChannelsRoute
+import dev.strix.feature.channels.ChannelsViewModel
 import dev.strix.feature.epg.EpgTimelineRoute
 import dev.strix.feature.onboarding.OnboardingScreen
 import dev.strix.feature.onboarding.SyncScreen
@@ -42,7 +44,11 @@ fun StrixNavHost() {
             composable(Routes.CHANNELS) {
                 ChannelsRoute(
                     onChangeSource = { navController.navigate(Routes.ONBOARDING) },
-                    onOpenGuide = { navController.navigate(Routes.EPG) },
+                    onOpenGuide = {
+                        if (navController.currentDestination?.route == Routes.CHANNELS) {
+                            navController.navigate(Routes.EPG)
+                        }
+                    },
                     onSync = { navController.navigate("sync") },
                 )
             }
@@ -54,8 +60,17 @@ fun StrixNavHost() {
                     }
                 })
             }
-            composable(Routes.EPG) {
-                EpgTimelineRoute(onBack = { navController.popBackStack() })
+            composable(Routes.EPG) { guideEntry ->
+                val channelsEntry = remember(guideEntry) { navController.getBackStackEntry(Routes.CHANNELS) }
+                val channelsViewModel: ChannelsViewModel = hiltViewModel(channelsEntry)
+                EpgTimelineRoute(
+                    onBack = { navController.popBackStack() },
+                    onTuneChannel = { channel ->
+                        if (navController.currentDestination?.route == Routes.EPG && navController.popBackStack()) {
+                            channelsViewModel.playAuto(channel)
+                        }
+                    },
+                )
             }
         }
     }
