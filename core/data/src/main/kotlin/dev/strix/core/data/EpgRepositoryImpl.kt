@@ -68,8 +68,9 @@ class EpgRepositoryImpl
         private fun invalidateMemoryCache() = synchronized(cache) { cacheEpoch++; cache.clear() }
 
 
-        override suspend fun nowNext(channel: Channel): NowNext? =
-            withContext(dispatchers.io) {
+        override suspend fun nowNext(channel: Channel): NowNext? {
+            if (!tvPreferences.epgEnabled) return null
+            return withContext(dispatchers.io) {
                 val id = channel.id.value
                 val row = channelDao.findByChannelId(id) ?: return@withContext null
 
@@ -86,13 +87,15 @@ class EpgRepositoryImpl
                 }
                 nowNext
             }
+        }
 
         override suspend fun timeline(
             channel: Channel,
             fromSec: Long,
             toSec: Long,
-        ): List<EpgProgramme> =
-            withContext(dispatchers.io) {
+        ): List<EpgProgramme> {
+            if (!tvPreferences.epgEnabled) return emptyList()
+            return withContext(dispatchers.io) {
                 val row = channelDao.findByChannelId(channel.id.value) ?: return@withContext emptyList()
                 // Time-shifted feed: query the guide at shifted times, then map results back
                 // to wall-clock so they sit correctly on the timeline's clock axis.
@@ -110,6 +113,7 @@ class EpgRepositoryImpl
                         )
                     }
             }
+        }
 
         private suspend fun fromXmltv(
             epgId: String?,
@@ -151,8 +155,10 @@ class EpgRepositoryImpl
             }
         }
 
-        override suspend fun refresh() =
+        override suspend fun refresh() {
+            if (!tvPreferences.epgEnabled) return
             withContext(dispatchers.io) { refreshLock.withLock {
+                if (!tvPreferences.epgEnabled) return@withLock
                 val currentSec = now() / 1000
                 val earliest = currentSec - 2 * 86400L
                 val latest = currentSec + 7 * 86400L
@@ -213,6 +219,7 @@ class EpgRepositoryImpl
                     invalidateMemoryCache()
                 }
             } }
+        }
 
         private fun toNowNext(
             entries: List<XtreamEpgEntry>,

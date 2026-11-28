@@ -293,9 +293,22 @@ class ChannelsViewModel
         fun clearSearch() { query.value = "" }
         suspend fun storageCounts(): Pair<Int, Int> = channelRepository.channelCount() to epgRepository.cachedProgrammeCount()
         suspend fun clearGuideCache() = epgRepository.clearCache()
+        private val mutableEpgEnabled = MutableStateFlow(preferences.epgEnabled)
+        val epgEnabled = mutableEpgEnabled.asStateFlow()
+        private val guideRevision = MutableStateFlow(0)
+
+        fun setEpgEnabled(enabled: Boolean) {
+            preferences.epgEnabled = enabled
+            mutableEpgEnabled.value = enabled
+        }
+
         fun refreshEpg(url: String) {
             preferences.epgUrl = url.trim()
-            viewModelScope.launch { epgRepository.refresh() }
+            if (!preferences.epgEnabled) return
+            viewModelScope.launch {
+                epgRepository.refresh()
+                guideRevision.value++
+            }
         }
         fun searchAddons(text: String) {
             if (text.isBlank()) return
@@ -491,19 +504,24 @@ class ChannelsViewModel
             mode.flatMapLatest { if (it == ScreenMode.Fullscreen) focusedChannel else previewSource }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
-        /** now/next EPG for the previewed channel; refetched as focus settles. */
+        /** Now/Next EPG for the previewed channel. */
         val previewEpg: StateFlow<NowNext?> =
-            previewChannel
-                .flatMapLatest { channel ->
-                    if (channel == null) {
-                        flowOf<NowNext?>(null)
-                    } else {
-                        flow {
-                            emit(null)
-                            emit(epgRepository.nowNext(channel))
-                        }
+            combine(
+                previewChannel,
+                epgEnabled,
+                guideRevision,
+            ) { channel, enabled, _ ->
+                channel.takeIf { enabled }
+            }.flatMapLatest { channel ->
+                if (channel == null) {
+                    flowOf<NowNext?>(null)
+                } else {
+                    flow {
+                        emit(null)
+                        emit(epgRepository.nowNext(channel))
                     }
-                }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
         init {
             viewModelScope.launch {
@@ -669,9 +687,12 @@ class ChannelsViewModel
                         catalogueRevision.value++
                         // Defer the heavy EPG ingest so it doesn't compete with the first
                         // browse right after import (keeps the initial scroll smooth).
-                        launch {
-                            delay(EPG_INGEST_DELAY_MS)
-                            epgRepository.refresh()
+                        if (epgEnabled.value) {
+                            launch {
+                                delay(EPG_INGEST_DELAY_MS)
+                                epgRepository.refresh()
+                                guideRevision.value++
+                            }
                         }
                     }
                     is StrixResult.Failure -> errorRes.value = R.string.channels_refresh_failed

@@ -84,6 +84,7 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
     LaunchedEffect(Unit) { if (openStreams) selected?.let { vm.loadStreams(it) } }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val homeLists by vm.homeListVisibility.collectAsStateWithLifecycle()
+    val epgEnabled by vm.epgEnabled.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
     val choices by vm.streamChoices.collectAsStateWithLifecycle()
@@ -149,9 +150,10 @@ internal fun TvMenu(vm: ChannelsViewModel, onClose: () -> Unit, onGuide: () -> U
                     item { TvMenuRow("Show All channels", { vm.setHomeListVisibility(homeLists.copy(allChannels = !homeLists.allChannels)) }, homeLists.allChannels) }
                     item { TvMenuRow("Show Favourites", { vm.setHomeListVisibility(homeLists.copy(favourites = !homeLists.favourites)) }, homeLists.favourites) }
                     item { TvSettingsHeading("Programme guide") }
+                    item { TvMenuRow("Enable programme guide", { vm.setEpgEnabled(!epgEnabled) }, epgEnabled) }
                     item { Text("Custom XMLTV URL", color = StrixPalette.OnBackground) }
                     item { MenuField(epg, { epg = it }, { hideKeyboard() }) }
-                    item { GlassButton("Save and refresh EPG", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
+                    item { GlassButton(if (epgEnabled) "Save and refresh EPG" else "Save XMLTV URL", { if (epg.isBlank() || epg.startsWith("https://") || epg.startsWith("http://")) { vm.refreshEpg(epg); hideKeyboard() } }) }
                     item { TvSettingsHeading("Sources and storage") }
                     item { TvMenuRow("Change sources", onSource) }
                     item { TvMenuRow("Manage addons", { page = "Manage addons" }) }

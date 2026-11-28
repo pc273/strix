@@ -34,7 +34,7 @@ class ConfigSync @Inject constructor(
             .put("favourites", JSONArray(prefs.favourites)).put("library", JSONArray().apply {
                 prefs.library.forEach { c -> put(JSONObject().put("id", c.id.value).put("name", c.name)
                     .put("logo", c.logoUrl.orEmpty()).put("group", c.group.orEmpty())) }
-            }).put("epg", prefs.epgUrl).put("startupFullscreen", prefs.startupFullscreen)
+            }).put("epg", prefs.epgUrl).put("epgEnabled", prefs.epgEnabled).put("startupFullscreen", prefs.startupFullscreen)
             .put("startFavourites", prefs.startFavourites).put("cycle", prefs.cycle)
             .put("hideImportedCategories", prefs.hideImportedCategories).put("groups", ChannelGroups.encode(prefs.groups)).put("startupGroup", prefs.startupGroup.orEmpty())
             .put("showAllChannels", homeLists.allChannels).put("showFavourites", homeLists.favourites)
@@ -76,6 +76,7 @@ class ConfigSync @Inject constructor(
             lowRam = (old as? StreamSourceConfig.Combined)?.lowRam ?: true) else source
         if (target != old || repository.channelCount() == 0) saveSource(target)
         prefs.library = library; prefs.favourites = favourites; prefs.epgUrl = epg
+        prefs.epgEnabled = snapshot.optBoolean("epgEnabled", prefs.epgEnabled)
         prefs.startupFullscreen = full; prefs.startFavourites = fav; prefs.cycle = cycle
         prefs.autoStream = auto; prefs.lastId = last; prefs.groups = groups; prefs.startupGroup = validStartupGroup; prefs.hideImportedCategories = hideImported; prefs.sourceGroups = sourceGroups; prefs.disabledAddons = disabled; prefs.channelNumbers = numbers
         prefs.homeListVisibility = homeLists.copy(

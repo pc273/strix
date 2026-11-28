@@ -745,8 +745,12 @@ class MainActivity : ComponentActivity() {
             val user = field(body,"Xtream username",(old as? StreamSourceConfig.Xtream)?.username.orEmpty(),true)
             val pass = field(body,"Xtream password",(old as? StreamSourceConfig.Xtream)?.password.orEmpty(),true)
             section(body, "Programme guide")
+            val guideEnabled = toggle(body, "Enable programme guide", prefs.epgEnabled)
             val epgUrl = field(body,"XMLTV EPG URL",prefs.epgUrl)
-            button(body,"Refresh saved programme guide") { task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" } }
+            button(body,"Refresh saved programme guide") {
+                if (prefs.epgEnabled) task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" }
+                else status.text = "Programme guide is off. Enable it and save settings to refresh."
+            }
             section(body, "TV startup and playback")
             val full = toggle(body,"TV direct fullscreen startup",prefs.startupFullscreen)
             startupControls(body, includeFullscreen=false) { }
@@ -767,7 +771,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val e = epgUrl.text.toString().trim(); if(e.isNotBlank()) ConfigSync.validateUrl(e)
                 if (newSource != old || repository.channelCount() == 0) config.saveSource(newSource)
-                prefs.epgUrl = e; prefs.startupFullscreen = full.isChecked; prefs.cycle = cycle.isChecked; prefs.autoStream = auto.isChecked
+                prefs.epgUrl = e; prefs.epgEnabled = guideEnabled.isChecked
+                prefs.startupFullscreen = full.isChecked; prefs.cycle = cycle.isChecked; prefs.autoStream = auto.isChecked
                 status.text = "Saved. Use Sync TV to send settings."
             } }
             status.text = "Changes are local until you sync."

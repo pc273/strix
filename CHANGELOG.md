@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
+- Turn off programme guide downloads and lookups while keeping the guide URL saved.
 
 ## 0.7.9 — TV playback and remote controls
 

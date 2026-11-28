@@ -121,6 +121,9 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
         if (working.all.size >= 500 && !working.contains(key)) editor.clear()
         editor.putString(key,value).apply()
     }
+    var epgEnabled: Boolean
+        get() = prefs.getBoolean("epg_enabled", true)
+        set(value) { prefs.edit().putBoolean("epg_enabled", value).apply() }
     var epgUrl: String
         get() = prefs.getString("epg_url", "").orEmpty()
         set(value) { prefs.edit().putString("epg_url", value).apply() }
