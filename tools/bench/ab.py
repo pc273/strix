@@ -288,7 +288,9 @@ def s10(n):
             yield {"screen": "menu", "open_to_focus_ms": ms}
         else:
             settle(1.5)
-            for k in GUIDE_FROM_MENU:
+            # Builds with first-row menu focus report "Menu row"; older ones focus Back.
+            on_row = any(e == "menu_focus" and d.endswith(" row") for _, e, d in b.read_marks())
+            for k in ([] if on_row else GUIDE_FROM_MENU):
                 b.key(k, pause=0.5)
             b.clear_marks()
             _, ms = key_latency(OK, "guide_focus", 10)

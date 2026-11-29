@@ -223,7 +223,7 @@ internal fun TvMenu(
             }
         }
         if (!focused) runCatching { back.requestFocus() }
-        PerfMarks.mark("menu_focus", page)
+        PerfMarks.mark("menu_focus", if (focused) "$page row" else page)
     }
     Column(
         Modifier.fillMaxSize().background(StrixPalette.Background).padding(horizontal = 40.dp, vertical = 28.dp)
