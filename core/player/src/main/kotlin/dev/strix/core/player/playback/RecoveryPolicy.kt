@@ -11,6 +11,9 @@ internal object RecoveryPolicy {
     /** Longest wait for a usable network before the first attempt after standby or start. */
     const val NETWORK_WAIT_MS = 10_000L
 
+    /** Time for a live tune or recovery to get playback going across all sources. */
+    const val PLAYBACK_ATTEMPT_TIMEOUT_MS = 30_000L
+
     private val networkBackoffMs = longArrayOf(1_000L, 2_000L, 4_000L)
 
     /** Unavailable retries: quick first attempts, then every 2 minutes, for at most 10 minutes. */

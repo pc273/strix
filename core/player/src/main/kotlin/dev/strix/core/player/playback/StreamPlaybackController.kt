@@ -65,6 +65,7 @@ class StreamPlaybackController(
     private var generation = 0L
     private var key: String? = null
     private var job: Job? = null
+    private var attemptDeadline: Job? = null
     private var remaining: (suspend () -> List<String>)? = null
     private var referenceProvider: (suspend () -> PlaybackReferences)? = null
     private var resolver: (suspend (String) -> List<PlaybackOption>)? = null
@@ -135,6 +136,7 @@ class StreamPlaybackController(
         }
         override fun onRenderedFirstFrame() {
             if (active == null || recovering) return
+            cancelAttemptDeadline()
             PerfMarks.mark("first_frame")
             mutableFirstFrame.value = true
             mutableSourceAttempt.value = null
@@ -169,6 +171,8 @@ class StreamPlaybackController(
                 if (player.playbackState == Player.STATE_READY && player.isPlaying) {
                     val position = player.currentPosition
                     if (kotlin.math.abs(position - lastPosition) > 150) {
+                        // Audio-only playback and a preview without a surface can also make progress.
+                        cancelAttemptDeadline()
                         lastProgress = now
                         lastPosition = position
                         rearmWhenHealthy(now)
@@ -256,6 +260,7 @@ class StreamPlaybackController(
     ) {
         val id = ++generation
         job?.cancel()
+        cancelAttemptDeadline()
         cancelUnavailableRetry()
         if (!automatic) {
             unavailableAttempt = 0
@@ -281,6 +286,8 @@ class StreamPlaybackController(
         clearPicture()
         mutableSourceAttempt.value = null
         mutablePicture.value = Picture.Connecting
+        if (deferRetryIfPaused()) return
+        startAttemptDeadline()
         val checkNetwork = checkNetworkOnNextStart
         checkNetworkOnNextStart = false
         job = scope.launch {
@@ -382,6 +389,7 @@ class StreamPlaybackController(
         if (recovering) return
         if (!retryOnResume) logRecovery(reason, httpStatus)
         if (deferRetryIfPaused()) return
+        startAttemptDeadline()
         PerfMarks.mark("recover", reason)
         val failure = RecoveryPolicy.classify(reason, httpStatus)
         if (mutableFirstFrame.value) mutableBuffering.value = true
@@ -443,7 +451,35 @@ class StreamPlaybackController(
         return true
     }
 
+    // One timer spans lookup and playback, even when a player error replaces the source job.
+    private fun startAttemptDeadline() {
+        if (attemptDeadline != null) return
+        val id = generation
+        attemptDeadline =
+            scope.launch {
+                delay(RecoveryPolicy.PLAYBACK_ATTEMPT_TIMEOUT_MS)
+                if (id != generation || deferRetryIfPaused()) return@launch
+                generation++
+                job?.cancel()
+                Log.w(TAG, "Live playback attempt timed out")
+                unavailable()
+            }
+    }
+
+    private fun cancelAttemptDeadline() {
+        attemptDeadline?.cancel()
+        attemptDeadline = null
+    }
+
+    private fun suspendPlaybackAttempt() {
+        if (attemptDeadline == null) return
+        cancelAttemptDeadline()
+        job?.cancel()
+        retryOnResume = true
+    }
+
     private fun unavailable() {
+        cancelAttemptDeadline()
         active = null
         stopWatchdog()
         recovering = false
@@ -518,7 +554,10 @@ class StreamPlaybackController(
     fun togglePlayPause() {
         if (mutablePicture.value == Picture.Unavailable || retryOnResume) { retry(); return }
         wantsPlayback = !wantsPlayback
-        if (!wantsPlayback) cancelUnavailableRetry()
+        if (!wantsPlayback) {
+            suspendPlaybackAttempt()
+            cancelUnavailableRetry()
+        }
         lastProgress = SystemClock.elapsedRealtime()
         player.playWhenReady = wantsPlayback && activeApp
         if (wantsPlayback) startWatchdog() else stopWatchdog()
@@ -527,6 +566,7 @@ class StreamPlaybackController(
     fun pause() {
         if (!activeApp) return
         backgroundedAtMs = SystemClock.elapsedRealtime()
+        suspendPlaybackAttempt()
         stopWatchdog()
         cancelUnavailableRetry()
         player.pause()
@@ -567,6 +607,7 @@ class StreamPlaybackController(
     fun stop() {
         generation++
         job?.cancel()
+        cancelAttemptDeadline()
         stopWatchdog()
         cancelUnavailableRetry()
         key = null
@@ -588,6 +629,7 @@ class StreamPlaybackController(
     fun release() {
         generation++
         job?.cancel()
+        cancelAttemptDeadline()
         stopWatchdog()
         cancelUnavailableRetry()
         player.removeListener(listener)
