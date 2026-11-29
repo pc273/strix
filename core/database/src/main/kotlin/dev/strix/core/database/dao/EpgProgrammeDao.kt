@@ -12,6 +12,23 @@ interface EpgProgrammeDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertBatch(rows: List<EpgProgrammeEntity>)
 
+    @Insert(entity = dev.strix.core.database.entity.StagedProgramme::class)
+    suspend fun stage(rows: List<EpgProgrammeEntity>)
+
+    @Query("DELETE FROM epg_staging")
+    suspend fun clearStaging()
+
+    @Query("INSERT INTO epg_programmes(normChannelId,startSec,stopSec,title,description) " +
+        "SELECT normChannelId,startSec,stopSec,title,description FROM epg_staging")
+    suspend fun copyStaging()
+
+    @androidx.room.Transaction
+    suspend fun publishStaging() {
+        clear()
+        copyStaging()
+        clearStaging()
+    }
+
     @Query("DELETE FROM epg_programmes")
     suspend fun clear()
 

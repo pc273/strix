@@ -21,3 +21,14 @@ data class EpgProgrammeEntity(
     val title: String,
     val description: String? = null,
 )
+
+/** Bounded staging batches stay invisible to guide readers until the download finishes. */
+@Entity(tableName = "epg_staging")
+data class StagedProgramme(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val normChannelId: String,
+    val startSec: Long,
+    val stopSec: Long,
+    val title: String,
+    val description: String?,
+)

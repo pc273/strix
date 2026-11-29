@@ -21,9 +21,9 @@ interface EpgRepository {
 
     /**
      * Ingests the external XMLTV guide for the user's channels (authoritative source).
-     * Safe to call after each catalogue import; a no-op on failure.
+     * Returns true when a complete guide with matching programmes has been published.
      */
-    suspend fun refresh()
+    suspend fun refresh(): Boolean
 
     /** Explicit user maintenance, never invoked during app startup. */
     suspend fun cachedProgrammeCount(): Int = 0

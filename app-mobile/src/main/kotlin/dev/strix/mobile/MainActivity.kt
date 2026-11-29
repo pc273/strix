@@ -767,7 +767,7 @@ class MainActivity : ComponentActivity() {
             val guideEnabled = toggle(body, "Enable programme guide", prefs.epgEnabled)
             val epgUrl = field(body,"XMLTV EPG URL",prefs.epgUrl)
             button(body,"Refresh saved programme guide") {
-                if (prefs.epgEnabled) task("Refreshing guide…") { epg.refresh(); status.text = "Guide refresh finished" }
+                if (prefs.epgEnabled) task("Refreshing guide…") { status.text = if (epg.refresh()) "Guide updated" else "Could not refresh the guide. Check the URL and provider." }
                 else status.text = "Programme guide is off. Enable it and save settings to refresh."
             }
             section(body, "TV startup and playback")

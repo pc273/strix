@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Highlight the focused TV guide row with a blue outline. The current-time marker updates every minute and the schedule advances at each half-hour.
+- A failed guide refresh keeps the previous schedule available.
+
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.
 - Let fullscreen playback start before loading Now/Next. After a channel refresh, wait for the TV to settle before downloading the guide in the background.

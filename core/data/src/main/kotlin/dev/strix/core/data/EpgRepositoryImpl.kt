@@ -82,10 +82,15 @@ class EpgRepositoryImpl
 
                 val epoch = synchronized(cache) { cacheEpoch }
                 val nowNext = fromXmltv(epgId, refSec) ?: fromProvider(row, offsetHours, refSec)
-                if (nowNext != null) synchronized(cache) {
-                    if (epoch == cacheEpoch) cache[id] = Cached(nowNext, now() + TTL_MS)
+                val offset = offsetHours * SECONDS_PER_HOUR
+                fun EpgProgramme.wallTime() = copy(startEpochSec = startEpochSec + offset, endEpochSec = endEpochSec + offset)
+                val guide = nowNext?.let { NowNext(it.current?.wallTime(), it.next?.wallTime()) }
+                if (guide != null) synchronized(cache) {
+                    val boundary = guide.current?.endEpochSec ?: guide.next?.startEpochSec
+                    val expires = minOf(now() + TTL_MS, boundary?.times(1000) ?: Long.MAX_VALUE)
+                    if (epoch == cacheEpoch) cache[id] = Cached(guide, expires)
                 }
-                nowNext
+                guide
             }
         }
 
@@ -155,38 +160,29 @@ class EpgRepositoryImpl
             }
         }
 
-        override suspend fun refresh() {
-            if (!tvPreferences.epgEnabled) return
-            withContext(dispatchers.io) { refreshLock.withLock {
-                if (!tvPreferences.epgEnabled) return@withLock
+        override suspend fun refresh(): Boolean {
+            if (!tvPreferences.epgEnabled) return false
+            return withContext(dispatchers.io) { refreshLock.withLock {
+                if (!tvPreferences.epgEnabled) return@withLock false
                 val currentSec = now() / 1000
                 val earliest = currentSec - 2 * 86400L
                 val latest = currentSec + 7 * 86400L
                 val channels = channelDao.epgChannelNames()
-                if (channels.isEmpty()) return@withContext
+                if (channels.isEmpty()) return@withLock false
                 val matcher = XmltvChannelMatcher(channels)
                 try {
-                    val request = Request.Builder().url(tvPreferences.epgUrl.ifBlank { XMLTV_URL }).build()
+                    val overrideUrl = tvPreferences.epgUrl
+                    val request = Request.Builder().url(overrideUrl.ifBlank { XMLTV_URL }).build()
                     okHttpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) return@withContext
-                        val body = response.body ?: return@withContext
-                        // Stream the guide straight into Room in fixed-size batches: the
-                        // buffer never holds more than INSERT_BATCH rows, so the whole
-                        // guide (thousands of programmes) is never in RAM at once. The old
-                        // guide is cleared only when the first batch is ready, so a
-                        // failure before the first batch leaves the previous one intact.
-                        // A later failure may leave a partial guide; refresh again to recover.
+                        if (!response.isSuccessful) return@withLock false
+                        val body = response.body ?: return@withLock false
+                        epgDao.clearStaging()
                         val batch = ArrayList<EpgProgrammeEntity>(INSERT_BATCH)
-                        var cleared = false
                         var accepted = 0
 
                         suspend fun flush() {
                             if (batch.isEmpty()) return
-                            if (!cleared) {
-                                epgDao.clear()
-                                cleared = true
-                            }
-                            epgDao.insertBatch(batch)
+                            epgDao.stage(batch)
                             batch.clear()
                         }
                         val raw = body.byteStream().buffered()
@@ -209,14 +205,19 @@ class EpgRepositoryImpl
                             }
                         }
                         flush()
-                        if (cleared) invalidateMemoryCache()
+                        if (accepted == 0 || !tvPreferences.epgEnabled || overrideUrl != tvPreferences.epgUrl) return@withLock false
+                        epgDao.publishStaging()
+                        invalidateMemoryCache()
+                        true
                     }
                 } catch (ignored: IOException) {
-                    invalidateMemoryCache()
+                    false
                 } catch (ignored: org.xmlpull.v1.XmlPullParserException) {
-                    invalidateMemoryCache()
+                    false
                 } catch (ignored: IllegalArgumentException) {
-                    invalidateMemoryCache()
+                    false
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable) { epgDao.clearStaging() }
                 }
             } }
         }
