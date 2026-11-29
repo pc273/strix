@@ -134,26 +134,36 @@ def cpu_ticks(p):
     return int(fields[11]) + int(fields[12]) if len(fields) > 12 else None
 
 
-def setup_sources(playlists, addons=()):
-    """Fresh install state -> fixture sources imported via the TV's direct setup."""
+def setup_sources(playlists, addons=(), import_wait=20):
+    """Clean app data, then import fixture sources through the TV's direct setup (remote keys)."""
     sh(f"pm clear {PKG}")
     launch()
-    tap(find(r"^Enter links on TV$", 30))
-    field = find(r"IPTV playlist URLs")
-    tap(field)
+    find(r"^Enter links on TV$", 30)
+    key("KEYCODE_DPAD_CENTER", pause=1.2)
+    find(r"IPTV playlist URLs")
+    key("KEYCODE_DPAD_CENTER", pause=0.8)
     for i, url in enumerate(playlists):
         if i:
             key("KEYCODE_ENTER")
         type_text(url)
+    time.sleep(0.5)
     hide_keyboard()
     if addons:
-        tap(find(r"Addon URLs"))
+        key("KEYCODE_DPAD_DOWN", pause=0.6)
+        key("KEYCODE_DPAD_CENTER", pause=0.8)
         for i, url in enumerate(addons):
             if i:
                 key("KEYCODE_ENTER")
             type_text(url)
+        time.sleep(0.5)
         hide_keyboard()
-    tap(find(r"^Import channels$"))
+    key("KEYCODE_DPAD_DOWN", pause=0.6)
+    key("KEYCODE_DPAD_CENTER")
+    time.sleep(import_wait)
+
+
+FIXTURE_PLAYLISTS = [f"{PUBLIC}/playlist.m3u", f"{PUBLIC}/backup.m3u"]
+FIXTURE_ADDONS = [f"{PUBLIC}/addon/manifest.json"]
 
 
 # --- StrixPerf marks ----------------------------------------------------------------------
