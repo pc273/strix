@@ -101,6 +101,8 @@ fun FullscreenPlayerScene(
     onProgrammeInfo: () -> Unit,
     onChannelStep: (Boolean) -> Unit = {},
     onOptions: () -> Unit = {},
+    /** Swallow the rest of this key press (its release lands on the menu that just opened). */
+    onConsumeRelease: (Key) -> Unit = {},
 ) {
     val progress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
@@ -111,6 +113,18 @@ fun FullscreenPlayerScene(
     var overlayVisible by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var okDownTime by remember { mutableLongStateOf(-1L) }
+    var okKey by remember { mutableStateOf<Key?>(null) }
+    // Holding OK opens Sources once the hold is long enough, without waiting for release.
+    LaunchedEffect(okDownTime) {
+        val down = okDownTime
+        if (down < 0) return@LaunchedEffect
+        delay(HOLD_FOR_OPTIONS_MS)
+        if (okDownTime == down) {
+            okDownTime = -1L
+            okKey?.let(onConsumeRelease)
+            onOptions()
+        }
+    }
 
     fun showOverlay() {
         PerfMarks.mark("banner")
@@ -230,13 +244,17 @@ fun FullscreenPlayerScene(
                     .onKeyEvent { event ->
                         if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
                             val native = event.nativeKeyEvent
-                            if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) okDownTime = native.downTime
+                            if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                                okKey = event.key
+                                okDownTime = native.downTime
+                            }
                             if (event.type == KeyEventType.KeyUp) {
                                 val matchesDown = okDownTime == native.downTime
                                 okDownTime = -1L
                                 if (matchesDown && !native.isCanceled) {
+                                    val heldMs = native.eventTime - native.downTime
                                     when {
-                                        native.eventTime - native.downTime >= 500L -> onOptions()
+                                        heldMs >= HOLD_FOR_OPTIONS_MS -> onOptions()
                                         picture == Picture.Unavailable -> onRetry()
                                         else -> { showOverlay(); onProgrammeInfo() }
                                     }
@@ -334,6 +352,7 @@ private const val MORPH_MS = 300
 private const val PREVIEW_RADIUS = 16f
 private const val OVERLAY_FADE_MS = 200
 private const val OVERLAY_TIMEOUT_MS = 4_000L
+private const val HOLD_FOR_OPTIONS_MS = 500L
 
 /** "Retrying in 15 s · Press OK to retry now" while an automatic retry is planned; ticks once a second. */
 @Composable

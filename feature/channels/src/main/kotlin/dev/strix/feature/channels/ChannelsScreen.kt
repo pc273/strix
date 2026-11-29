@@ -486,6 +486,7 @@ fun ChannelsScreen(
                     menu = true
                 }
             },
+            onConsumeRelease = { keypadConsumedKey = it },
         )
 
         if (menu) {
