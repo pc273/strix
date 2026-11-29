@@ -144,7 +144,8 @@ def s5(n):
     for i in range(n):
         before_warmup = i % 2 == 0
         started, frame = cold_fullscreen()
-        settle(3 if before_warmup else 20)
+        # The banner shows for 4 s on entering fullscreen and the first Back only hides it.
+        settle(5.5 if before_warmup else 20)
         b.clear_marks()
         _, ms = key_latency(BACK, "row_focus", 10)
         yield {"phase": "before" if before_warmup else "after", "back_to_focus_ms": ms}

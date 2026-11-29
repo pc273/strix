@@ -8,6 +8,8 @@ android {
     defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // MigrationTestHelper reads the exported schemas.
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    // The 2-core benchmark emulator can take minutes to dexopt a test APK.
+    installation.timeOutInMs = 10 * 60 * 1000
 }
 
 ksp {
