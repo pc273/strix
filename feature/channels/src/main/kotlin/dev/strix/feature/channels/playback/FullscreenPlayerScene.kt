@@ -1,5 +1,6 @@
 package dev.strix.feature.channels.playback
 
+import android.os.SystemClock
 import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -22,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,6 +86,7 @@ fun FullscreenPlayerScene(
     picture: Picture,
     firstFrame: Boolean,
     buffering: Boolean,
+    nextRetryAtMs: Long?,
     channel: Channel?,
     epg: NowNext?,
     slotRect: Rect,
@@ -150,7 +153,7 @@ fun FullscreenPlayerScene(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(stringResource(R.string.channels_channel_unavailable), color = StrixPalette.Muted, fontSize = 16.sp)
-                    Text(stringResource(R.string.channels_retry_with_ok), color = StrixPalette.Muted, fontSize = 14.sp)
+                    UnavailableRetryHint(nextRetryAtMs)
                 }
             } else {
                 LoadingSpinner()
@@ -317,3 +320,21 @@ private const val MORPH_MS = 300
 private const val PREVIEW_RADIUS = 16f
 private const val OVERLAY_FADE_MS = 200
 private const val OVERLAY_TIMEOUT_MS = 4_000L
+
+/** "Retrying in 15 s · Press OK to retry now" while an automatic retry is planned; ticks once a second. */
+@Composable
+private fun UnavailableRetryHint(nextRetryAtMs: Long?) {
+    val seconds by produceState<Int?>(null, nextRetryAtMs) {
+        val target = nextRetryAtMs ?: return@produceState
+        while (true) {
+            val left = target - SystemClock.elapsedRealtime()
+            value = ((left + 999) / 1000).toInt().coerceAtLeast(1)
+            // Wake on the next whole-second boundary.
+            delay(if (left > 0) (left - 1) % 1000 + 1 else 1000)
+        }
+    }
+    val text =
+        seconds?.let { stringResource(R.string.channels_retrying_in, it) }
+            ?: stringResource(R.string.channels_retry_with_ok)
+    Text(text, color = StrixPalette.Muted, fontSize = 14.sp)
+}

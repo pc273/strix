@@ -234,23 +234,54 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
         return false
     }
 
-    suspend fun streams(reference: String, manifests: List<String>, allowMetadataFallback: Boolean = true): List<PlaybackOption> = withContext(Dispatchers.IO) {
+    /** Stream lookup that tells a provider failure (timeout, network, HTTP error) from "no streams". */
+    sealed interface StreamLookup {
+        data class Found(val options: List<PlaybackOption>) : StreamLookup
+        data object None : StreamLookup
+        data object Failed : StreamLookup
+    }
+
+    suspend fun streams(
+        reference: String,
+        manifests: List<String>,
+        allowMetadataFallback: Boolean = true,
+    ): List<PlaybackOption> {
+        val lookup = lookupStreams(reference, manifests, allowMetadataFallback)
+        return (lookup as? StreamLookup.Found)?.options.orEmpty()
+    }
+
+    suspend fun lookupStreams(
+        reference: String,
+        manifests: List<String>,
+        allowMetadataFallback: Boolean = true,
+    ): StreamLookup = withContext(Dispatchers.IO) {
         val parts = reference.split(':', limit = 4)
-        if (parts.size != 4 || parts[0] != "addon") return@withContext emptyList()
+        if (parts.size != 4 || parts[0] != "addon") return@withContext StreamLookup.None
         val alternate = parts[1].startsWith("alt-")
         val key = parts[1].removePrefix("alt-")
-        val manifest = manifests.getOrNull(key.toIntOrNull() ?: -1) ?: manifests.firstOrNull { providerKey(it) == key } ?: return@withContext emptyList()
+        val manifest = manifests.getOrNull(key.toIntOrNull() ?: -1)
+            ?: manifests.firstOrNull { providerKey(it) == key }
+            ?: return@withContext StreamLookup.None
         val type = decode(parts[2])
         val id = decode(parts[3])
-        if (alternate && !supportsStream(searchManifest(manifest), type, id)) return@withContext emptyList()
-        val direct = try { json(resource(manifest, "stream", type, id)).optJSONArray("streams").options() }
-            catch (e: Exception) { if (e is CancellationException) throw e; emptyList() }
-        if (direct.isNotEmpty() || alternate || !allowMetadataFallback) return@withContext direct
-        // Some providers expose a different video ID under the item's metadata.
-        val meta = json(resource(manifest, "meta", type, id)).optJSONObject("meta") ?: return@withContext emptyList()
-        val videoId = meta.optJSONArray("videos").objects().firstOrNull()?.string("id")
-        if (videoId == null || videoId == id) emptyList()
-        else json(resource(manifest, "stream", type, videoId)).optJSONArray("streams").options()
+        var failed = false
+        suspend fun <T> attempt(block: suspend () -> T): T? =
+            try { block() } catch (e: Exception) { if (e is CancellationException) throw e; failed = true; null }
+        if (alternate && attempt { supportsStream(searchManifest(manifest), type, id) } != true) {
+            return@withContext if (failed) StreamLookup.Failed else StreamLookup.None
+        }
+        val direct = attempt { json(resource(manifest, "stream", type, id)).optJSONArray("streams").options() }.orEmpty()
+        if (direct.isNotEmpty()) return@withContext StreamLookup.Found(direct)
+        if (!alternate && allowMetadataFallback) {
+            // Some providers expose a different video ID under the item's metadata.
+            val meta = attempt { json(resource(manifest, "meta", type, id)).optJSONObject("meta") }
+            val videoId = meta?.optJSONArray("videos").objects().firstOrNull()?.string("id")
+            if (videoId != null && videoId != id) {
+                val fallback = attempt { json(resource(manifest, "stream", type, videoId)).optJSONArray("streams").options() }.orEmpty()
+                if (fallback.isNotEmpty()) return@withContext StreamLookup.Found(fallback)
+            }
+        }
+        if (failed) StreamLookup.Failed else StreamLookup.None
     }
 
     private fun JSONArray?.options(): List<PlaybackOption> = objects().mapNotNull { item ->

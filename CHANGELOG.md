@@ -7,6 +7,7 @@
 - Play IPTV channels that need the player headers named in the playlist (`#EXTVLCOPT`, `http-user-agent`/`http-referrer` attributes, `#EXTHTTP` and `url|User-Agent=…`). Strix sends only User-Agent, Referer and Origin from a playlist, on every request of that stream. Refresh the playlist once after updating to pick them up.
 - A stream that recovered and then played for 30 seconds gets the full retry budget again, so a later blip is handled like the first one. A single IPTV source that loses its connection or returns a server error retries after 1, 2 and 4 seconds instead of once. After standby, Strix waits up to 10 seconds for Wi-Fi to reconnect before retrying.
 - A short rebuffer or reconnect keeps the last picture on screen with a small “Buffering…” label instead of going black, and Now/Next stays put. A new channel still shows no picture until its own first frame.
+- On TV, an unavailable channel now retries on its own after 5, 15, 30 and 60 seconds, then every 2 minutes for up to 10 minutes, and right away when the network comes back. The screen shows “Retrying in 15 s · Press OK to retry now”. Addon channels resolve fresh stream links on each attempt, so an addon that was slow or offline at startup recovers without pressing OK. Retries stop when you change channel, pause or leave Strix.
 
 ## 0.8.0 — TV playback, channel navigation and guide
 

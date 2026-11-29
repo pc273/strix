@@ -115,6 +115,9 @@ class ChannelsViewModel
         /** Rebuffering or reconnecting while the last picture stays on screen. */
         val buffering: StateFlow<Boolean> = controller.buffering
 
+        /** While unavailable: when Strix retries on its own (elapsedRealtime), or null. */
+        val nextRetryAtMs: StateFlow<Long?> = controller.nextRetryAtMs
+
         /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
 
@@ -787,6 +790,14 @@ class ChannelsViewModel
             }
         }
 
+        /** A provider failure throws so the controller records it; "no streams" is just empty. */
+        private suspend fun addonStreams(reference: String, urls: List<String>): List<PlaybackOption> =
+            when (val lookup = addonClient.lookupStreams(reference, urls)) {
+                is AddonClient.StreamLookup.Found -> lookup.options
+                AddonClient.StreamLookup.None -> emptyList()
+                AddonClient.StreamLookup.Failed -> throw java.io.IOException("Addon stream lookup failed")
+            }
+
         private fun playChannel(
             channel: Channel,
             explicitTune: Boolean = false,
@@ -806,7 +817,7 @@ class ChannelsViewModel
                 resolve = { reference ->
                     if (reference.startsWith("addon:")) {
                         val source = credentialStore.current() as? StreamSourceConfig.Combined
-                        if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(reference, source?.addonUrls.orEmpty()) else emptyList()
+                        if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonStreams(reference, source?.addonUrls.orEmpty()) else emptyList()
                     } else listOf(ChannelSources.iptvOption(reference, channel, channelRepository))
                 },
                 onWorking = { preferences.remember(channel, it) },
