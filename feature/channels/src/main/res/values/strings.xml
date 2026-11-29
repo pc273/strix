@@ -42,7 +42,6 @@
     <string name="menu_fullscreen">Direct fullscreen startup</string>
     <string name="menu_start_favourites">Start in favourites</string>
     <string name="menu_cycle">Cycle channel navigation</string>
-    <string name="menu_auto_stream">Auto-play first working addon stream</string>
     <string name="menu_prefer_last">Prefer last working source</string>
     <string name="menu_home_lists">Home lists</string>
     <string name="menu_show_all">Show All channels</string>

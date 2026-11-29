@@ -119,7 +119,6 @@ internal fun TvMenu(
 
     val guideStatus by vm.guideStatus.collectAsStateWithLifecycle()
     var epg by remember { mutableStateOf(vm.preferences.epgUrl) }
-    var auto by remember { mutableStateOf(vm.preferences.autoStream) }
     var lastWorking by remember { mutableStateOf(vm.preferences.preferLastWorking) }
     var fullscreen by remember { mutableStateOf(vm.preferences.startupFullscreen) }
     var startFav by remember { mutableStateOf(vm.preferences.startFavourites) }
@@ -206,14 +205,11 @@ internal fun TvMenu(
     }
     fun choose(channel: Channel) { channelParent = page; selected = channel; page = "Channel" }
 
+    // TV always plays the first working stream; Sources picks one explicitly. The autoStream
+    // preference stays for mobile and for backups.
     fun play(channel: Channel) {
-        if (auto) {
-            vm.playAuto(channel)
-            onPlay()
-        } else {
-            selected = channel
-            page = "Sources"
-        }
+        vm.playAuto(channel)
+        onPlay()
     }
     BackHandler { goBack() }
     LaunchedEffect(page, backupTarget) {
@@ -270,7 +266,6 @@ internal fun TvMenu(
                     item { TvMenuRow(stringResource(R.string.menu_fullscreen), { fullscreen = !fullscreen; vm.preferences.startupFullscreen = fullscreen }, fullscreen, modifier = Modifier.menuRow(0)) }
                     item { TvMenuRow(stringResource(R.string.menu_start_favourites), { startFav = !startFav; vm.preferences.startFavourites = startFav }, startFav, modifier = Modifier.menuRow(1)) }
                     item { TvMenuRow(stringResource(R.string.menu_cycle), { vm.setCycle(!cycle) }, cycle, modifier = Modifier.menuRow(2)) }
-                    item { TvMenuRow(stringResource(R.string.menu_auto_stream), { auto = !auto; vm.preferences.autoStream = auto }, auto, modifier = Modifier.menuRow(3)) }
                     item { TvMenuRow(stringResource(R.string.menu_prefer_last), { lastWorking = !lastWorking; vm.preferences.preferLastWorking = lastWorking }, lastWorking, modifier = Modifier.menuRow(4)) }
                     item { TvSettingsHeading(stringResource(R.string.menu_home_lists)) }
                     item { TvMenuRow(stringResource(R.string.menu_show_all), { vm.setHomeListVisibility(homeLists.copy(allChannels = !homeLists.allChannels)) }, homeLists.allChannels) }

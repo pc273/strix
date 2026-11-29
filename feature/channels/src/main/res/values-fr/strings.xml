@@ -39,7 +39,6 @@
     <string name="menu_fullscreen">Démarrage en plein écran</string>
     <string name="menu_start_favourites">Démarrer dans les favoris</string>
     <string name="menu_cycle">Parcourir les chaînes en boucle</string>
-    <string name="menu_auto_stream">Lire automatiquement le premier flux disponible</string>
     <string name="menu_prefer_last">Préférer la dernière source utilisée</string>
     <string name="menu_home_lists">Listes d’accueil</string>
     <string name="menu_show_all">Afficher toutes les chaînes</string>

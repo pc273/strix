@@ -12,6 +12,7 @@
 - On TV, a quick run of CH+ or CH− presses shows each channel as you pass it and tunes only the one you stop on, so a burst no longer starts and drops several streams. A single press still tunes immediately.
 - On TV, holding OK in fullscreen opens Sources after half a second, while you are still holding it. Releasing OK no longer activates the first item in Sources.
 - In the TV menu, opening a page puts focus on its first option instead of Back, and Back returns you to the option you came from, including deep in Settings.
+- Remove the TV setting “Auto-play first working addon stream”. Play on TV always starts the first working stream; choose a specific one in Sources. The phone app keeps the setting, and backups still carry it.
 
 ### Channel browsing and programme guide
 
