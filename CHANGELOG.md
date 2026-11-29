@@ -4,6 +4,7 @@
 
 - Highlight the focused TV guide row with a blue outline. The current-time marker updates every minute and the schedule advances at each half-hour.
 - A failed guide refresh keeps the previous schedule available.
+- Import channel categories offline.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.

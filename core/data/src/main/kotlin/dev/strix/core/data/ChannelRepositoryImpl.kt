@@ -20,7 +20,7 @@ import dev.strix.core.model.ChannelId
 import dev.strix.core.model.StreamSourceConfig
 import dev.strix.core.model.epg.normalizeEpgId
 import dev.strix.core.model.isSeparatorChannel
-import dev.strix.core.network.catalog.IptvOrgClient
+import dev.strix.core.network.catalog.IptvOrgCategories
 import dev.strix.core.network.addon.AddonClient
 import java.security.MessageDigest
 import dev.strix.core.network.playlist.M3uParser
@@ -50,7 +50,7 @@ import javax.inject.Singleton
  *
  * `@Singleton` so the two interface bindings ([ChannelRepository] and
  * [ChannelPagingRepository]) resolve to the *same* instance — sharing the parser,
- * importer and session-scoped [categoryCache] instead of building two of each.
+ * importer and bundled category map instead of building two of each.
  */
 @Singleton
 class ChannelRepositoryImpl
@@ -60,7 +60,7 @@ class ChannelRepositoryImpl
         private val database: StrixDatabase,
         private val okHttpClient: OkHttpClient,
         private val xtreamClient: XtreamClient,
-        private val iptvOrgClient: IptvOrgClient,
+        private val iptvOrgCategories: IptvOrgCategories,
         private val addonClient: AddonClient,
         private val dispatchers: DispatcherProvider,
         private val preferences: TvPreferences,
@@ -69,26 +69,9 @@ class ChannelRepositoryImpl
         private val parser = M3uParser()
         private val importer = PlaylistImporter()
 
-        @Volatile
-        private var categoryCache: Map<String, String>? = null
-
-        // iptv-org channel categories (norm id -> canonical label), fetched once and
-        // reused for the session; empty on failure so the keyword classifier wins.
-        private fun categoryMap(): Map<String, String> =
-            categoryCache ?: run {
-                val fetched =
-                    try {
-                        iptvOrgClient.categoryMap()
-                    } catch (ignored: IOException) {
-                        emptyMap() // best-effort: no iptv-org → keyword classifier wins
-                    }
-                categoryCache = fetched
-                fetched
-            }
-
-        private fun Channel.categorized(map: Map<String, String>): Channel {
+        private fun Channel.categorized(): Channel {
             val key = epgChannelId?.let(::normalizeEpgId)?.takeIf { it.isNotEmpty() }
-            val resolved = key?.let { map[it] }
+            val resolved = key?.let(iptvOrgCategories::category)
             return if (resolved != null) copy(category = resolved) else this
         }
 
@@ -220,7 +203,6 @@ class ChannelRepositoryImpl
         /** Import all requested sources atomically; a failed fetch leaves the old catalogue intact. */
         private suspend fun importCombined(config: StreamSourceConfig.Combined): StrixResult<Int> =
             try {
-                val categories = categoryMap()
                 val addonChannels = if (config.playlistUrls.isEmpty()) importAddonChannels(config.addonUrls) else emptyList()
                 database.withTransaction {
                     dao.clearChannels()
@@ -239,7 +221,7 @@ class ChannelRepositoryImpl
                                             .digest(channel.streamUrl.toByteArray()).take(12)
                                             .joinToString("") { "%02x".format(it.toInt() and 255) }
                                         channel.copy(id = ChannelId("m3u:$sourceIndex:${channel.id.value}:$hash"))
-                                            .categorized(categories)
+                                            .categorized()
                                     }
                                 count += importer.import(channels, startIndex = count) { batch, fts -> dao.insertBatch(batch, fts) }
                             }
@@ -282,7 +264,6 @@ class ChannelRepositoryImpl
             }
 
         private suspend fun fetchAndImportM3u(url: String): Int {
-            val categories = categoryMap()
             val request = Request.Builder().url(url).build()
             return okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("Unexpected HTTP ${response.code}")
@@ -295,7 +276,7 @@ class ChannelRepositoryImpl
                             parser
                                 .parse(lines)
                                 .filterNot { isSeparatorChannel(it.name, it.streamUrl) }
-                                .map { it.categorized(categories) }
+                                .map { it.categorized() }
                         importer.import(channels) { batch, fts ->
                             dao.insertBatch(batch, fts)
                         }
@@ -313,13 +294,12 @@ class ChannelRepositoryImpl
                     maxAttempts = MAX_FETCH_ATTEMPTS,
                     shouldRetry = { it is IOException },
                 ) {
-                    val categories = categoryMap()
                     val channels =
                         xtreamClient
                             .liveChannels(config)
                             .asSequence()
                             .filterNot { isSeparatorChannel(it.name, it.streamUrl) }
-                            .map { it.categorized(categories) }
+                            .map { it.categorized() }
                             .toList()
                     database.withTransaction {
                         dao.clearChannels()

@@ -96,7 +96,7 @@ implementations.
 :core:domain          repository + onboarding interfaces (no Android)
 :core:database        Room entities, DAOs, FTS search, mappers
 :core:network         OkHttp client, streaming M3U + XMLTV parsers,
-                      Xtream + iptv-org clients, retry / backoff / circuit breaker
+                      Xtream client + offline iptv-org categories, retry / backoff / circuit breaker
 :core:data            repository impls, streaming PlaylistImporter, secure store
 :core:player          Media3 wrapper, TV-tuned LoadControl + ABR config
 :core:designsystem    Compose TV theme, glass surfaces, D-pad focus, image cache
@@ -115,11 +115,10 @@ single-sourced in one extension.
 
 ## Performance principles
 
-Streaming M3U / XMLTV parse (O(1) memory) → batched Room writes · iptv-org
-catalogue decoded off the stream, never buffered whole · channel name cleanup,
+Streaming M3U / XMLTV parse (O(1) memory) → batched Room writes · bundled iptv-org
+category lookup (offline, under 1 MiB) · channel name cleanup,
 quality parse and category classification run **once at import**, never on a
-scroll path · flat, `@Immutable` `Channel` model with stable list keys · Paging 3
-everywhere · Coil downsampled to display size with an LRU cache sized from
+scroll path · flat, `@Immutable` `Channel` model with stable list keys · paged TV and phone catalogues · Coil downsampled to display size with an LRU cache sized from
 `ActivityManager.memoryClass` · ExoPlayer paused offscreen and released with its owner · custom
 `LoadControl` tuned for low TV RAM · OkHttp connection pooling · retry with
 exponential backoff + jitter · circuit breaker for dead channels · debounced +
