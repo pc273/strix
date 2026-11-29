@@ -4,6 +4,7 @@
 set -euo pipefail
 rev=${1:?rev}; name=${2:?name}
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+rev=$(git -C "$repo" rev-parse --verify "$rev^{commit}")  # resolve here, not in the worktree
 wt=${STRIX_BENCH_WORKTREE:-$HOME/strix-bench-wt}
 out=${STRIX_BENCH_APKS:-$HOME/strix-bench-apks}
 mkdir -p "$out"
