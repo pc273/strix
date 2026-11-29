@@ -40,6 +40,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.model.Channel
 
@@ -72,7 +73,10 @@ fun ChannelRow(
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) onFocused()
+                    if (it.isFocused) {
+                        PerfMarks.mark("row_focus")
+                        onFocused()
+                    }
                 },
     ) {
         val rowShape = RoundedCornerShape(12.dp)

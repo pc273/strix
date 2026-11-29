@@ -9,7 +9,9 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MediaSource
+import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.model.PlaybackReferences
 import dev.strix.core.model.PlaybackOption
 import kotlinx.coroutines.CancellationException
@@ -69,12 +71,14 @@ class StreamPlaybackController(
             if (active == null || recovering) return
             when (state) {
                 Player.STATE_READY -> {
+                    if (reachedReady && mutablePicture.value == Picture.Connecting) PerfMarks.mark("rebuffer_end")
                     reachedReady = true
                     mutablePicture.value = Picture.Playing
                     lastProgress = SystemClock.elapsedRealtime()
                     lastPosition = player.currentPosition
                 }
                 Player.STATE_BUFFERING -> {
+                    if (reachedReady) PerfMarks.mark("rebuffer_start")
                     mutablePicture.value = Picture.Connecting
                     lastProgress = SystemClock.elapsedRealtime()
                 }
@@ -87,6 +91,9 @@ class StreamPlaybackController(
                 if (reportedReference != ref) { reportedReference = ref; runCatching { onWorkingReference?.invoke(ref) } }
             }
         }
+        override fun onRenderedFirstFrame() {
+            PerfMarks.mark("first_frame")
+        }
         override fun onPlayerError(error: PlaybackException) {
             val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val reason = error.errorCodeName
@@ -97,6 +104,15 @@ class StreamPlaybackController(
     private var watchdog: Job? = null
     init {
         player.addListener(listener)
+        if (PerfMarks.enabled) player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long,
+            ) {
+                PerfMarks.mark("dropped_frames", droppedFrames.toString())
+            }
+        })
     }
 
     private fun startWatchdog() {
@@ -236,6 +252,7 @@ class StreamPlaybackController(
         applySpeed(1f)
         slowTicks = 0
         return try {
+            PerfMarks.mark("tune")
             player.setMediaSource(mediaSource(candidate, hasAlternatives(), startupTune))
             active = candidate
             retryCount = 0
@@ -263,6 +280,7 @@ class StreamPlaybackController(
             Log.w(TAG, "Live stream recovery: $reason, foreground=$activeApp, started=$reachedReady")
         }
         if (deferRetryIfPaused()) return
+        PerfMarks.mark("recover", reason.substringBefore(' '))
         recovering = true
         stopWatchdog()
         val id = generation
@@ -298,6 +316,7 @@ class StreamPlaybackController(
         recovering = false
         player.stop()
         applySpeed(1f)
+        PerfMarks.mark("unavailable")
         mutablePicture.value = Picture.Unavailable
     }
 

@@ -36,10 +36,29 @@ android {
         versionName = strixVersion.getProperty("versionName")
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         release {
             // Debug signing remains available for local/test-only builds.
             signingConfig = signingConfigs.getByName(if (persistentSigning) "persistentRelease" else "debug")
+            buildConfigField("boolean", "BENCH", "false")
+            // Removes benchmark timing marks from shipped builds.
+            proguardFile("proguard-strip-perf.pro")
+        }
+        // Local A/B measurements: release code and R8, profileable, debug-signed, with
+        // StrixPerf timing marks in logcat. Never distributed.
+        create("benchmark") {
+            initWith(getByName("release"))
+            setProguardFiles(listOf(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "BENCH", "true")
+        }
+        debug {
+            buildConfigField("boolean", "BENCH", "false")
         }
     }
 }
@@ -47,6 +66,7 @@ android {
 dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(projects.core.model)
+    implementation(projects.core.common)
     implementation(projects.core.data)
     implementation(projects.core.domain)
     implementation(projects.core.designsystem)
