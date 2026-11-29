@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +31,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
@@ -65,6 +69,8 @@ import dev.strix.core.model.epg.EpgProgramme
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Program guide: channels down, clock across. Channels page in via the keyset source;
@@ -77,6 +83,7 @@ fun EpgTimelineScreen(
     onBack: () -> Unit,
     onTuneChannel: (Channel) -> Unit,
     modifier: Modifier = Modifier,
+    playingChannel: Channel? = null,
 ) {
     val channels = viewModel.channels.collectAsLazyPagingItems()
     val listState = rememberLazyListState()
@@ -84,10 +91,17 @@ fun EpgTimelineScreen(
     val clock = viewModel.clock.collectAsStateWithLifecycle(initialValue = System.currentTimeMillis() / 1000)
     val window by remember(clock) { derivedStateOf(structuralEqualityPolicy()) { EpgTimelineWindow.at(clock.value) } }
 
+    // Open on the playing channel: its catalogue number is its row in this list.
+    val playingIndex = remember(playingChannel) { playingChannel?.channelNumber?.takeIf { it > 0 }?.minus(1) }
+    val playingFocus = remember { FocusRequester() }
+    var landed by remember { mutableStateOf(false) }
     LaunchedEffect(channels.itemCount) {
-        if (channels.itemCount > 0 && runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) {
-            PerfMarks.mark("guide_focus")
-        }
+        if (landed || channels.itemCount == 0) return@LaunchedEffect
+        landed = true
+        val focused =
+            playingIndex != null &&
+                focusPlaying(channels, listState, playingIndex, playingChannel, playingFocus)
+        if (focused || runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) PerfMarks.mark("guide_focus")
     }
 
     Column(
@@ -145,7 +159,12 @@ fun EpgTimelineScreen(
                         programmes = programmes,
                         window = rowWindow,
                         clock = clock,
-                        focusRequester = if (index == 0) firstRowFocus else null,
+                        focusRequester =
+                            when {
+                                index == playingIndex && channel.id == playingChannel?.id -> playingFocus
+                                index == 0 -> firstRowFocus
+                                else -> null
+                            },
                         onTune = { onTuneChannel(channel) },
                     )
                 }
@@ -153,6 +172,35 @@ fun EpgTimelineScreen(
         }
     }
 }
+
+/** Scrolls the playing channel's row to the middle and focuses it; false if it is not there. */
+private suspend fun focusPlaying(
+    channels: LazyPagingItems<Channel>,
+    listState: LazyListState,
+    index: Int,
+    playing: Channel?,
+    focus: FocusRequester,
+): Boolean =
+    withTimeoutOrNull(LANDING_TIMEOUT_MS) {
+        if (index >= channels.itemCount) return@withTimeoutOrNull false
+        listState.scrollToItem(index)
+        snapshotFlow { channels.peek(index)?.id }.first { it != null }
+        if (channels.peek(index)?.id != playing?.id) return@withTimeoutOrNull false
+        val viewport = listState.layoutInfo.viewportSize.height
+        val row =
+            listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == index }
+                ?.size ?: 0
+        listState.scrollToItem(index, -((viewport - row).coerceAtLeast(0) / 2))
+        var focused = false
+        repeat(FOCUS_FRAMES) {
+            if (!focused) {
+                withFrameNanos { }
+                focused = runCatching { focus.requestFocus() }.getOrDefault(false)
+            }
+        }
+        focused
+    } == true
 
 @Composable
 private fun TimeAxis(
@@ -313,3 +361,6 @@ private const val ROW_HEIGHT = 72
 private const val ROW_SPACING = 6
 private const val LABEL_WIDTH = 160
 private const val MIN_BLOCK_PX = 6f
+
+private const val LANDING_TIMEOUT_MS = 3_000L
+private const val FOCUS_FRAMES = 4

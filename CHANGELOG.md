@@ -18,6 +18,7 @@
 
 - Adding or removing a favourite no longer reloads All Channels or a category, so the list keeps its position and focus. Favourites and custom groups still update straight away.
 - Switching between the channel list, the TV guide, setup and sync is instant instead of fading over the video.
+- The TV guide opens on the channel you are watching instead of the first channel.
 
 ## 0.8.0 — TV playback, channel navigation and guide
 

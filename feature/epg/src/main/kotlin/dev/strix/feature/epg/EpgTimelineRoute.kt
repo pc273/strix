@@ -9,7 +9,13 @@ import dev.strix.core.model.Channel
 fun EpgTimelineRoute(
     onBack: () -> Unit,
     onTuneChannel: (Channel) -> Unit,
+    playingChannel: Channel? = null,
     viewModel: EpgTimelineViewModel = hiltViewModel(),
 ) {
-    EpgTimelineScreen(viewModel = viewModel, onBack = onBack, onTuneChannel = onTuneChannel)
+    EpgTimelineScreen(
+        viewModel = viewModel,
+        onBack = onBack,
+        onTuneChannel = onTuneChannel,
+        playingChannel = playingChannel,
+    )
 }

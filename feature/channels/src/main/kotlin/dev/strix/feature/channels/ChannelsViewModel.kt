@@ -558,6 +558,9 @@ class ChannelsViewModel
         }
         fun stopAddonBrowse() { addonGeneration++; addonJob?.cancel(); addonBusy.value = false }
         fun focused(): Channel? = focusedChannel.value
+
+        /** The channel on screen when it is the one playing (fullscreen or preview), else null. */
+        fun playingChannel(): Channel? = focusedChannel.value?.takeIf { it.id == playingId.value }
         fun playSource(channel: Channel, reference: String) {
             cancelChannelSteps()
             stopAddonBrowse()

@@ -77,7 +77,9 @@ fun StrixNavHost(startRoute: StateFlow<String?>) {
             composable(Routes.EPG) { guideEntry ->
                 val channelsEntry = remember(guideEntry) { navController.getBackStackEntry(Routes.CHANNELS) }
                 val channelsViewModel: ChannelsViewModel = hiltViewModel(channelsEntry)
+                val playing = remember(guideEntry) { channelsViewModel.playingChannel() }
                 EpgTimelineRoute(
+                    playingChannel = playing,
                     onBack = { navController.popBackStack() },
                     onTuneChannel = { channel ->
                         if (navController.currentDestination?.route == Routes.EPG && navController.popBackStack()) {
