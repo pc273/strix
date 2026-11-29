@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0 — Playback recovery, quicker remote and a clearer TV look
+
 ### Playback and remote controls
 
 - Play IPTV channels that need the player headers named in the playlist (`#EXTVLCOPT`, `http-user-agent`/`http-referrer` attributes, `#EXTHTTP` and `url|User-Agent=…`). Strix sends only User-Agent, Referer and Origin from a playlist, on every request of that stream. Refresh the playlist once after updating to pick them up.
