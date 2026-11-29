@@ -6,7 +6,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,16 +21,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceColors
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import dev.strix.core.designsystem.focus.focusRing
-import dev.strix.core.designsystem.glass.glass
+import dev.strix.core.designsystem.focus.StrixFocus
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 
-/** A focusable glass pill button. */
+/** A focusable button in the shared Strix focus style. */
 @Composable
 fun GlassButton(
     label: String,
@@ -38,20 +39,32 @@ fun GlassButton(
     Surface(
         onClick = onClick,
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = transparentSurfaceColors(),
-        modifier = modifier.focusRing(cornerRadius = 14.dp),
+        colors = StrixFocus.buttonColors(),
+        border = StrixFocus.buttonBorder(14.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+        modifier = modifier,
     ) {
-        Box(modifier = Modifier.glass(RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 12.dp)) {
-            Text(text = label, color = StrixPalette.OnBackground, fontSize = 14.sp)
-        }
+        Text(
+            text = label,
+            fontSize = StrixTextSize.Secondary,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
     }
 }
 
-/** A centred status line (loading / empty). */
+/** Centred status: a heading, an optional hint, and a spinner while [loading]. */
 @Composable
-fun CenterMessage(text: String) {
+fun CenterMessage(
+    text: String,
+    hint: String? = null,
+    loading: Boolean = false,
+) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, color = StrixPalette.Muted, fontSize = 16.sp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (loading) LoadingSpinner()
+            Text(text = text, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body)
+            hint?.let { Text(text = it, color = StrixPalette.Muted, fontSize = StrixTextSize.Secondary) }
+        }
     }
 }
 

@@ -17,6 +17,7 @@
     <string name="channels_channel_unavailable">Chaîne indisponible</string>
     <string name="channels_retry_with_ok">Appuyez sur OK pour réessayer</string>
     <string name="channels_buffering">Mise en mémoire tampon…</string>
+    <string name="channels_retry">Réessayer</string>
     <string name="channels_retrying_in">Nouvel essai dans %1$d s · OK pour réessayer maintenant</string>
     <string name="channels_trying_backup">Essai de la source de secours %1$d sur %2$d</string>
     <string name="menu_experimental">Expérimental · Labo lecture</string>

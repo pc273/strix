@@ -1,7 +1,6 @@
 package dev.strix.feature.epg
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -37,10 +37,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -49,21 +49,26 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import dev.strix.core.common.perf.PerfMarks
+import dev.strix.core.designsystem.focus.focusFrame
+import dev.strix.core.designsystem.image.rememberLogoRequest
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.EpgProgramme
 import java.time.Instant
@@ -119,12 +124,16 @@ fun EpgTimelineScreen(
                     }
                 },
     ) {
-        Text(
-            text = stringResource(R.string.epg_title),
-            color = StrixPalette.OnBackground,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.epg_title),
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Title,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(text = formatHour(clock.value), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body)
+        }
 
         Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
             Spacer(Modifier.width(LABEL_WIDTH.dp))
@@ -218,7 +227,7 @@ private fun TimeAxis(
             Text(
                 text = formatHour(tick),
                 color = StrixPalette.Muted,
-                fontSize = 12.sp,
+                fontSize = StrixTextSize.Caption,
                 modifier = Modifier.offset { IntOffset(xPx.roundToInt(), 0) },
             )
             tick += SECONDS_PER_HOUR
@@ -235,8 +244,6 @@ private fun EpgRow(
     focusRequester: FocusRequester?,
     onTune: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(10.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
@@ -244,30 +251,48 @@ private fun EpgRow(
                 .fillMaxWidth()
                 .height(ROW_HEIGHT.dp)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused }
-                .clickable(role = Role.Button, onClick = onTune)
-                .then(
-                    if (focused) {
-                        Modifier.background(StrixPalette.Surface, rowShape).border(2.dp, StrixPalette.Primary, rowShape)
-                    } else {
-                        Modifier
-                    },
-                ),
+                // Shared focus style, drawn by a node: focus moves without recomposing rows.
+                .focusFrame(cornerRadius = 10.dp, fill = StrixPalette.Surface)
+                .clickable(role = Role.Button, onClick = onTune),
     ) {
-        Column(modifier = Modifier.width(LABEL_WIDTH.dp).padding(horizontal = 12.dp)) {
-            Text(
-                text = channel.remoteNumber.takeIf { it > 0 }?.toString() ?: "—",
-                color = if (focused) StrixPalette.Primary else StrixPalette.Muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-            )
-            Text(
-                channel.label,
-                color = StrixPalette.OnBackground,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-            )
+        Row(
+            modifier = Modifier.width(LABEL_WIDTH.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(LOGO_SIZE.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StrixPalette.LogoScrim),
+                contentAlignment = Alignment.Center,
+            ) {
+                channel.logoUrl?.let { logo ->
+                    AsyncImage(
+                        model = rememberLogoRequest(logo),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(4.dp),
+                    )
+                }
+            }
+            Column {
+                Text(
+                    text = channel.remoteNumber.takeIf { it > 0 }?.toString() ?: "—",
+                    color = StrixPalette.Muted,
+                    fontSize = StrixTextSize.Caption,
+                    maxLines = 1,
+                )
+                Text(
+                    channel.label,
+                    color = StrixPalette.OnBackground,
+                    fontSize = StrixTextSize.Caption,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         BoxWithConstraints(
@@ -284,7 +309,7 @@ private fun EpgRow(
                 Text(
                     text = stringResource(R.string.epg_no_guide),
                     color = StrixPalette.Muted,
-                    fontSize = 12.sp,
+                    fontSize = StrixTextSize.Caption,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
                 )
             } else {
@@ -305,10 +330,16 @@ private fun EpgRow(
                                     .padding(end = 3.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(StrixPalette.SurfaceVariant)
+                                    .drawCurrentHighlight(programme, clock)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text(programme.title, color = StrixPalette.OnBackground, fontSize = 12.sp, maxLines = 2)
+                            Text(
+                                programme.title,
+                                color = StrixPalette.OnBackground,
+                                fontSize = StrixTextSize.Caption,
+                                maxLines = 2,
+                            )
                         }
                     }
                 }
@@ -316,6 +347,15 @@ private fun EpgRow(
         }
     }
 }
+
+/** Tints the programme on air now; the clock is read while drawing, so a tick only redraws. */
+private fun Modifier.drawCurrentHighlight(
+    programme: EpgProgramme,
+    clock: State<Long>,
+): Modifier =
+    drawBehind {
+        if (clock.value in programme.startEpochSec until programme.endEpochSec) drawRect(StrixPalette.CurrentProgramme)
+    }
 
 private fun Modifier.drawNowMarker(
     window: EpgTimelineWindow,
@@ -357,9 +397,10 @@ private fun formatHour(epochSec: Long): String {
     return "%02d:%02d".format(time.hour, time.minute)
 }
 
-private const val ROW_HEIGHT = 72
+private const val ROW_HEIGHT = 64
 private const val ROW_SPACING = 6
-private const val LABEL_WIDTH = 160
+private const val LABEL_WIDTH = 260
+private const val LOGO_SIZE = 40
 private const val MIN_BLOCK_PX = 6f
 
 private const val LANDING_TIMEOUT_MS = 3_000L

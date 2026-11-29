@@ -17,7 +17,9 @@ import dev.strix.core.data.ChannelNumbers
 import dev.strix.core.data.ChannelGroup
 import dev.strix.core.data.ChannelGroupRules
 import dev.strix.core.data.HomeListVisibility
+import dev.strix.core.designsystem.image.ChannelLogos
 import dev.strix.core.model.ChannelId
+import dev.strix.core.model.epg.EpgProgramme
 import kotlinx.coroutines.Job
 import dev.strix.core.domain.epg.EpgRepository
 import dev.strix.core.domain.onboarding.CredentialStore
@@ -120,6 +122,43 @@ class ChannelsViewModel
 
         /** Which backup is being tried after the first source failed, for the spinner caption. */
         val sourceAttempt: StateFlow<StreamPlaybackController.SourceAttempt?> = controller.sourceAttempt
+
+        // Current programme for the rows on screen: one batched lookup per settled scroll,
+        // only while browsing with the guide on. Ended programmes drop out; bounded map.
+        private val mutableRowNow = MutableStateFlow<Map<ChannelId, EpgProgramme>>(emptyMap())
+        val rowNow: StateFlow<Map<ChannelId, EpgProgramme>> = mutableRowNow.asStateFlow()
+        private var rowNowJob: Job? = null
+
+        fun loadRowNow(visible: List<Channel>) {
+            if (!epgEnabled.value || mode.value != ScreenMode.Browsing || visible.isEmpty()) return
+            rowNowJob?.cancel()
+            rowNowJob =
+                viewModelScope.launch {
+                    val found = LinkedHashMap(mutableRowNow.value)
+                    for (channel in visible.take(MAX_ROW_NOW)) {
+                        val now = epgRepository.nowNext(channel)?.current
+                        if (now == null) found.remove(channel.id) else found[channel.id] = now
+                    }
+                    val nowSec = System.currentTimeMillis() / 1000
+                    found.entries.removeAll { it.value.endEpochSec <= nowSec }
+                    while (found.size > MAX_ROW_NOW_CACHE) found.remove(found.keys.first())
+                    mutableRowNow.value = found
+                }
+        }
+
+        /** One shared minute tick for row progress bars (read in their draw phase). */
+        val minuteClock: StateFlow<Long> =
+            flow {
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    emit(now / 1000)
+                    delay(MINUTE_MS - now % MINUTE_MS)
+                }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = System.currentTimeMillis() / 1000,
+            )
 
         /** Playback lab switches (Settings > Experimental); defaults keep today's behaviour. */
         data class PlaybackLab(
@@ -1100,9 +1139,21 @@ class ChannelsViewModel
             if (freshnessJob?.isActive == true) return
             freshnessJob =
                 viewModelScope.launch {
+                    if (awaitGuideWindow()) prefetchLogos()
                     refreshGuideIfStale()
                     refreshPlaylistIfStale()
                 }
+        }
+
+        private var logosPrefetched = false
+
+        /** Once per process, after playback settles: warm the logo cache for the first catalogue page. */
+        private suspend fun prefetchLogos() {
+            if (logosPrefetched) return
+            logosPrefetched = true
+            val page = channelRepository.catalogueWindow(query = "", offset = 0, limit = LOGO_PREFETCH)
+            val urls = page.channels.mapNotNullTo(LinkedHashSet()) { it.logoUrl }
+            ChannelLogos.prefetch(context, urls)
         }
 
         private suspend fun refreshGuideIfStale() {
@@ -1169,6 +1220,10 @@ class ChannelsViewModel
 
             const val FULLSCREEN_EPG_DELAY_MS = 750L
             const val EPG_INGEST_DELAY_MS = 25_000L
+            const val LOGO_PREFETCH = 60
+            const val MAX_ROW_NOW = 16
+            const val MAX_ROW_NOW_CACHE = 200
+            const val MINUTE_MS = 60_000L
             const val DEFAULT_CUSHION_SPEED = 0.96f
             const val GENTLE_CUSHION_SPEED = 0.98f
             const val STALE_AFTER_MS = 12 * 60 * 60 * 1000L

@@ -21,6 +21,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.player.playback.PlaybackDiagnostics
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -55,8 +56,8 @@ internal fun PlaybackStatsOverlay(player: ExoPlayer) {
         Text(
             text = text,
             color = StrixPalette.OnBackground,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
+            fontSize = StrixTextSize.Caption,
+            lineHeight = 22.sp,
             modifier =
                 Modifier
                     .background(StrixPalette.Background, RoundedCornerShape(8.dp))

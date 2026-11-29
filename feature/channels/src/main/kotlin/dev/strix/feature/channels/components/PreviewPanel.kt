@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import dev.strix.core.designsystem.image.rememberLogoRequest
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
 import dev.strix.feature.channels.R
@@ -83,7 +85,7 @@ fun PreviewPanel(
             val logo = channel.logoUrl
             if (logo != null) {
                 AsyncImage(
-                    model = logo,
+                    model = rememberLogoRequest(logo),
                     contentDescription = channel.name,
                     modifier = Modifier.fillMaxSize().padding(24.dp),
                 )
@@ -91,29 +93,48 @@ fun PreviewPanel(
                 Text(
                     text = channel.label.take(1).uppercase(),
                     color = StrixPalette.OnBackground,
-                    fontSize = 44.sp,
+                    fontSize = StrixTextSize.Keypad,
                     fontWeight = FontWeight.Bold,
                 )
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (channel.remoteNumber > 0) Text(channel.remoteNumber.toString(), color = StrixPalette.Primary, fontSize = 13.sp)
-            Text(channel.label, color = StrixPalette.OnBackground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (channel.remoteNumber > 0) {
+                Text(channel.remoteNumber.toString(), color = StrixPalette.Primary, fontSize = StrixTextSize.Caption)
+            }
+            Text(
+                channel.label,
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Secondary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (current != null) {
-            Text(text = current.title, color = StrixPalette.OnBackground, fontSize = 16.sp, maxLines = 2)
+            Text(
+                text = current.title,
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Secondary,
+                maxLines = 2,
+            )
         } else {
             Text(
                 text = stringResource(R.string.channels_no_programme),
                 color = StrixPalette.Muted,
-                fontSize = 13.sp,
+                fontSize = StrixTextSize.Caption,
             )
         }
 
         if (!description.isNullOrBlank()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(descScroll)) {
-                Text(text = description, color = StrixPalette.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                Text(
+                    text = description,
+                    color = StrixPalette.Muted,
+                    fontSize = StrixTextSize.Caption,
+                    lineHeight = 22.sp,
+                )
             }
         } else {
             Box(modifier = Modifier.weight(1f))
@@ -123,7 +144,7 @@ fun PreviewPanel(
             Text(
                 text = stringResource(R.string.channels_up_next, next.title),
                 color = StrixPalette.Muted,
-                fontSize = 12.sp,
+                fontSize = StrixTextSize.Caption,
                 maxLines = 1,
             )
         }

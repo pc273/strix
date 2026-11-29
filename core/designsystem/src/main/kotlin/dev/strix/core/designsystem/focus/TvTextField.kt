@@ -26,8 +26,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.sp
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 
 /** TV fields are readable and focusable until the viewer chooses to edit them. */
 @Composable
@@ -67,7 +67,7 @@ fun TvTextField(
             },
         singleLine = maxLines == 1,
         maxLines = maxLines,
-        textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = 16.sp),
+        textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = StrixTextSize.Secondary),
         cursorBrush = SolidColor(StrixPalette.OnBackground),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(

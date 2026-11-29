@@ -17,6 +17,7 @@
     <string name="channels_channel_unavailable">Channel unavailable</string>
     <string name="channels_retry_with_ok">Press OK to retry</string>
     <string name="channels_buffering">Buffering…</string>
+    <string name="channels_retry">Retry</string>
     <string name="menu_experimental">Experimental · Playback lab</string>
     <string name="menu_lab_stats">Playback stats overlay</string>
     <string name="menu_lab_surface">Fullscreen on SurfaceView (no zoom animation)</string>

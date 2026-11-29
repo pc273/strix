@@ -4,8 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.Button
@@ -17,6 +20,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.strix.core.data.sync.ConfigSync
 import dev.strix.core.data.sync.SyncCrypto
 import dev.strix.core.data.sync.SyncFailure
+import dev.strix.core.designsystem.theme.StrixSpacing
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.feature.onboarding.net.LocalAddressFinder
 import dev.strix.feature.onboarding.qr.QrGenerator
 import fi.iki.elonen.NanoHTTPD
@@ -96,13 +101,31 @@ fun SyncScreen(onBack: () -> Unit, onApplied: () -> Unit, vm: SyncViewModel = hi
     DisposableEffect(Unit) { onDispose { vm.stop() } }
     val leave = { if (!vm.importing) { if (vm.applied) onApplied() else onBack() } }
     BackHandler { leave() }
-    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-        Text(stringResource(vm.message, vm.failureDetail))
+    // Land focus on the screen's action so the remote works without a first "wake" press.
+    val actionFocus = remember { FocusRequester() }
+    val canRetry = !vm.importing && !vm.applied && vm.link.isEmpty()
+    LaunchedEffect(canRetry, vm.importing) {
+        withFrameNanos { }
+        runCatching { actionFocus.requestFocus() }
+    }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = StrixSpacing.SafeHorizontal, vertical = StrixSpacing.SafeVertical),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+    ) {
+        Text(stringResource(vm.message, vm.failureDetail), fontSize = StrixTextSize.Body)
         if (vm.link.isNotEmpty()) {
             val qr = remember(vm.link) { QrGenerator.encode(vm.link) }
-            Image(qr, stringResource(R.string.sync_qr_cd), Modifier.size(220.dp))
+            // Larger code: phone cameras lock on faster from the sofa.
+            Image(qr, stringResource(R.string.sync_qr_cd), Modifier.size(320.dp))
         }
-        if (!vm.importing && !vm.applied && vm.link.isEmpty()) Button(onClick = { vm.retry() }) { Text(stringResource(R.string.sync_new_qr)) }
-        Button(onClick = leave, enabled = !vm.importing) { Text(stringResource(if (vm.applied) R.string.sync_return_tv else R.string.sync_back)) }
+        if (canRetry) {
+            Button(onClick = { vm.retry() }, modifier = Modifier.focusRequester(actionFocus)) { Text(stringResource(R.string.sync_new_qr)) }
+        }
+        Button(
+            onClick = leave,
+            enabled = !vm.importing,
+            modifier = if (canRetry) Modifier else Modifier.focusRequester(actionFocus),
+        ) { Text(stringResource(if (vm.applied) R.string.sync_return_tv else R.string.sync_back)) }
     }
 }

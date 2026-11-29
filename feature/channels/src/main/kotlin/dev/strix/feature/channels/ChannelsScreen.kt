@@ -53,12 +53,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import androidx.tv.material3.Text
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.feature.channels.R
 import dev.strix.feature.channels.components.CategoryRail
 import dev.strix.feature.channels.components.CenterMessage
+import dev.strix.feature.channels.components.ErrorBanner
 import dev.strix.feature.channels.components.ChannelListDefaults
 import dev.strix.feature.channels.components.ChannelRow
 import dev.strix.feature.channels.components.ChannelRowSkeleton
@@ -69,6 +69,8 @@ import dev.strix.feature.channels.state.ChannelsIntent
 import dev.strix.feature.channels.state.ScreenMode
 import dev.strix.feature.channels.zap.KeypadOverlay
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -322,6 +324,15 @@ fun ChannelsScreen(
                     .background(StrixPalette.Background)
                     .padding(horizontal = 40.dp, vertical = 28.dp),
         ) {
+            val rowNow by viewModel.rowNow.collectAsStateWithLifecycle()
+            val minuteClock = viewModel.minuteClock.collectAsStateWithLifecycle()
+            // Look up Now for the rows on screen once scrolling settles.
+            LaunchedEffect(listState, channels) {
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index } }
+                    .distinctUntilChanged()
+                    .debounce(ROW_NOW_SETTLE_MS)
+                    .collect { indices -> viewModel.loadRowNow(indices.mapNotNull { channels.peek(it) }) }
+            }
             val favouriteIds by viewModel.favourites.collectAsStateWithLifecycle()
             val favouriteSet = remember(favouriteIds) { favouriteIds.toHashSet() }
             val categories by viewModel.categories.collectAsStateWithLifecycle()
@@ -352,13 +363,7 @@ fun ChannelsScreen(
                     activeFocus = categoryFocus,
                 )
             }
-            state.errorRes?.let { res ->
-                Text(
-                    text = stringResource(res),
-                    color = StrixPalette.Error,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            }
+            state.errorRes?.let { res -> ErrorBanner(stringResource(res), onRetry = viewModel::refreshCurrent) }
 
             val refreshing = channels.loadState.refresh is LoadState.Loading
             Row(modifier = Modifier.fillMaxSize().padding(top = 20.dp)) {
@@ -381,7 +386,7 @@ fun ChannelsScreen(
                 ) {
                     when {
                         channels.itemCount == 0 && refreshing ->
-                            CenterMessage(stringResource(R.string.channels_loading))
+                            CenterMessage(stringResource(R.string.channels_loading), loading = true)
                         channels.itemCount == 0 && !homeLists.allChannels && state.selectedCategory == null ->
                             CenterMessage(stringResource(R.string.channels_no_home_list))
                         channels.itemCount == 0 && state.query.isNotBlank() ->
@@ -414,6 +419,8 @@ fun ChannelsScreen(
                                             }
                                         ChannelRow(
                                             channel = channel,
+                                            now = rowNow[channel.id],
+                                            clock = minuteClock,
                                             sourceCount = sourceCounts[channel.id.value] ?: 1,
                                             favourite = channel.id.value in favouriteSet,
                                             onLongClick = {
@@ -547,3 +554,4 @@ private const val PREVIEW_EXIT_MS = 220
 // Generous budget so a cold far jump (paging load + compose) still lands focus.
 private const val LANDING_TIMEOUT_MS = 3_000L
 private const val CATALOGUE_WARMUP_MS = 15_000L
+private const val ROW_NOW_SETTLE_MS = 400L

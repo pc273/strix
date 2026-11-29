@@ -32,13 +32,13 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.data.StorageStats
+import dev.strix.core.designsystem.theme.StrixTextSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -247,7 +247,7 @@ internal fun TvMenu(
                 "Manage addons" -> stringResource(R.string.menu_manage_addons)
                 else -> page
             }
-            Text(title, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(title, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Title, fontWeight = FontWeight.Bold)
             GlassButton(stringResource(R.string.menu_back), { goBack() }, Modifier.focusRequester(back))
         }
         when (page) {
@@ -298,7 +298,7 @@ internal fun TvMenu(
                     item { TvMenuRow(stringResource(R.string.menu_refresh_channels), { vm.refreshCurrent(); onClose() }) }
                     item { TvMenuRow(stringResource(R.string.menu_sync_phone), onSync) }
                     item { TvMenuRow(stringResource(R.string.menu_storage), { page = "Storage" }, modifier = Modifier.menuRow(21)) }
-                    item { Text("Strix Live TV · v$version", color = StrixPalette.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
+                    item { Text("Strix Live TV · v$version", color = StrixPalette.Muted, fontSize = StrixTextSize.Caption, modifier = Modifier.padding(top = 12.dp)) }
                 }
             }
             "Storage" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -350,7 +350,7 @@ internal fun TvMenu(
             }
             "Channel" -> selected?.let { channel ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp) }
+                    item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body) }
                     item { Text(message, color = StrixPalette.Muted) }
                     item { GlassButton(stringResource(R.string.menu_play), { play(channel) }, Modifier.menuRow(0)) }
                     item { GlassButton(stringResource(R.string.menu_sources), { page = "Sources" }, Modifier.menuRow(1)) }
@@ -395,7 +395,7 @@ internal fun TvMenu(
                             }
                         }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp) }
+                        item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body) }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 GlassButton(stringResource(R.string.menu_backup), { addBackup(channel) }, Modifier.menuRow(0))
@@ -458,7 +458,7 @@ internal fun TvMenu(
                             GlassButton(stringResource(R.string.menu_cancel), { backupTarget = null })
                         }
                     } else {
-                        Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp)
+                        Text(channel.label, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body)
                         MenuField(pickQuery, stringResource(R.string.menu_search_saved), { pickQuery = it }, {
                             hideKeyboard()
                             localQuery = pickQuery
@@ -547,7 +547,7 @@ private fun SourceOrderButtons(
 
 @Composable
 private fun TvSettingsHeading(label: String) {
-    Text(label, color = StrixPalette.Primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+    Text(label, color = StrixPalette.Primary, fontSize = StrixTextSize.Caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
@@ -578,9 +578,9 @@ private fun TvMenuRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(label, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = 16.sp)
+            Text(label, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Secondary)
             if (checked != null) {
-                Text(stringResource(if (checked) R.string.setting_on else R.string.setting_off), color = if (checked) StrixPalette.Primary else StrixPalette.Muted, fontSize = 14.sp)
+                Text(stringResource(if (checked) R.string.setting_on else R.string.setting_off), color = if (checked) StrixPalette.Primary else StrixPalette.Muted, fontSize = StrixTextSize.Caption)
             } else {
                 Canvas(Modifier.size(12.dp)) {
                     val start = Offset(size.width * .32f, 0f)

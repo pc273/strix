@@ -22,6 +22,16 @@
 - The programme guide refreshes itself when it is more than 12 hours old or runs out within 6 hours. The download waits until playback has settled and runs at low priority.
 - Playlists refresh themselves after 12 hours, only while a channel is playing fullscreen. When the provider reports the playlist is unchanged, Strix keeps the current list without rewriting it.
 
+### Look and feel (TV)
+
+- Larger, easier-to-read text across the TV app: channel names at 20 sp, nothing smaller than 16 sp, and page titles at 32 sp.
+- Channel rows are 64 dp with right-aligned numbers, a logo plate, the programme on now and a thin progress bar. A focused row lifts slightly with a blue frame, the same style used for buttons, menu rows and the guide.
+- The fullscreen banner shows the channel number badge, logo, name, the current programme with its times and progress, what is next, and the time.
+- The TV guide opens with logos, highlights what is on now and shows the time.
+- Loading shows a spinner, empty lists explain themselves, a failed refresh offers Retry, and an unavailable channel shows its message on a panel.
+- Header controls and buttons use solid surfaces. The sync screen focuses its button straight away and shows a larger QR code.
+- Visual effects behind video are cheaper: no shadow under the channel-number badge, and the zoom into fullscreen, the black backdrop and the banner fade no longer redraw the screen layout on every frame.
+
 ### Playback lab (TV, Settings → Experimental)
 
 - A playback stats overlay shows the decoder, picture size and frame rate, dropped frames, rebuffers, buffered seconds, playback speed, display refresh rate, screen density and Android version, updated once a second. It is off by default and does nothing while off.
