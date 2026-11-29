@@ -1,5 +1,6 @@
 package dev.strix.feature.epg
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -71,11 +73,12 @@ import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.EpgProgramme
-import java.time.Instant
-import java.time.ZoneId
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 /**
  * Program guide: channels down, clock across. Channels page in via the keyset source;
@@ -132,7 +135,13 @@ fun EpgTimelineScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            Text(text = formatHour(clock.value), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body)
+            val context = LocalContext.current
+            val clockFormat = remember(context) { DateFormat.getTimeFormat(context) }
+            Text(
+                text = clockFormat.format(clock.value * 1000),
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Body,
+            )
         }
 
         Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
@@ -217,6 +226,7 @@ private fun TimeAxis(
     durationSec: Long,
     modifier: Modifier = Modifier,
 ) {
+    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
     BoxWithConstraints(modifier = modifier.fillMaxWidth().height(24.dp)) {
         val widthPx = constraints.maxWidth.toFloat()
         // One label per elapsed hour across the window (skip the far edge).
@@ -225,7 +235,7 @@ private fun TimeAxis(
             val fraction = (tick - startSec).toFloat() / durationSec
             val xPx = fraction * widthPx
             Text(
-                text = formatHour(tick),
+                text = formatHour(tick, is24Hour),
                 color = StrixPalette.Muted,
                 fontSize = StrixTextSize.Caption,
                 modifier = Modifier.offset { IntOffset(xPx.roundToInt(), 0) },
@@ -392,10 +402,16 @@ private fun EpgRowSkeleton() {
     }
 }
 
-private fun formatHour(epochSec: Long): String {
+/** Hour labels follow the TV's 12/24-hour setting: "19:00" or "7 PM". */
+private fun formatHour(
+    epochSec: Long,
+    is24Hour: Boolean,
+): String {
     val time = Instant.ofEpochSecond(epochSec).atZone(ZoneId.systemDefault()).toLocalTime()
-    return "%02d:%02d".format(time.hour, time.minute)
+    return if (is24Hour) "%02d:%02d".format(time.hour, time.minute) else time.format(HOUR_12)
 }
+
+private val HOUR_12 = DateTimeFormatter.ofPattern("h a")
 
 private const val ROW_HEIGHT = 64
 private const val ROW_SPACING = 6

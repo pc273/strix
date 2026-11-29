@@ -1,5 +1,6 @@
 package dev.strix.feature.channels.playback
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,7 +34,6 @@ import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
 import dev.strix.feature.channels.R
-import java.text.DateFormat
 
 /**
  * Fullscreen programme banner: number badge, logo, name, the current programme with its
@@ -47,7 +48,9 @@ fun PlayerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val nowSec = remember(channel.id, epg) { System.currentTimeMillis() / 1000 }
-    val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    // Follows the TV's 12/24-hour setting, like the guide.
+    val context = LocalContext.current
+    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
     Row(
         modifier =
             modifier

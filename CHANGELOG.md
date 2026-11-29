@@ -28,7 +28,7 @@
 - Larger, easier-to-read text across the TV app: channel names at 20 sp, nothing smaller than 16 sp, and page titles at 32 sp.
 - Channel rows are 64 dp with right-aligned numbers, a logo plate, the programme on now and a thin progress bar. A focused row lifts slightly with a blue frame, the same style used for buttons, menu rows and the guide.
 - The fullscreen banner shows the channel number badge, logo, name, the current programme with its times and progress, what is next, and the time.
-- The TV guide opens with logos, highlights what is on now and shows the time.
+- The TV guide opens with logos, highlights what is on now and shows the time. Times in the guide and on the banner follow the TV’s 12- or 24-hour setting.
 - Loading shows a spinner, empty lists explain themselves, a failed refresh offers Retry, and an unavailable channel shows its message on a panel.
 - Header controls and buttons use solid surfaces. The sync screen focuses its button straight away and shows a larger QR code.
 - Visual effects behind video are cheaper: no shadow under the channel-number badge, and the zoom into fullscreen, the black backdrop and the banner fade no longer redraw the screen layout on every frame.
