@@ -377,10 +377,42 @@ def s13(n):
         b.control(reset=1, gate=0)
 
 
+def preview_channel(since_clock, wait=4):
+    """Channel whose segments the preview fetched most recently after `since_clock`."""
+    time.sleep(wait)
+    return current_channel_from_log(since_clock)
+
+
+def s12(n):
+    """Toggling a favourite from a row's channel options keeps the list position."""
+    for _ in range(n):
+        cold_fullscreen()
+        settle(4)
+        b.key(BACK, pause=2.5)
+        for _ in range(5):
+            b.key(DOWN, pause=0.6)
+        clock = b.control()["clock"]
+        before = preview_channel(clock)
+        b.clear_marks()
+        b.sh("input keyevent --longpress 23")
+        settle(1.5)
+        on_row = any(e == "menu_focus" and d.endswith(" row") for _, e, d in b.read_marks())
+        # Channel page rows: Play, Sources, Favourite. Older builds start on Back.
+        for _ in range(2 if on_row else 3):
+            b.key(DOWN, pause=0.5)
+        b.key(OK, pause=1.0)
+        b.key(BACK, pause=2.5)
+        clock = b.control()["clock"]
+        b.key(DOWN)
+        after = preview_channel(clock)
+        yield {"before": before, "after_down": after,
+               "kept_position": bool(before and after and after == before + 1)}
+
+
 SUITES = {"S1": s1, "S2": s2, "S3": s3, "S4": s4, "S5": s5, "S6": s6, "S7": s7, "S8": s8, "S9": s9,
-          "S10": s10, "S11": s11, "S13": s13, "F1": f1}
+          "S10": s10, "S11": s11, "S12": s12, "S13": s13, "F1": f1}
 DEFAULT_SAMPLES = {"S1": 12, "S2": 24, "S3": 10, "S4": 12, "S5": 10, "S6": 4, "S7": 1, "S8": 3, "S9": 6,
-                   "S10": 10, "S11": 6, "S13": 2, "F1": 1}
+                   "S10": 10, "S11": 6, "S12": 3, "S13": 2, "F1": 1}
 
 
 # --- Running and reporting ----------------------------------------------------------------
