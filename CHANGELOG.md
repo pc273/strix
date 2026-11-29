@@ -14,6 +14,7 @@
 - When a playlist repeats a channel, search shows it once using its latest name and provider group.
 - Reduce database work for channel stepping, keypad entry and browsing All Channels.
 - Browse the phone catalogue in pages and select channels across pages.
+- Keep addon playback headers on the selected stream’s origin, including when media resources or redirects use another host.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.

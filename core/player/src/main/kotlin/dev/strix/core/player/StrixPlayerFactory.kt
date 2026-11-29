@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.strix.core.player.config.AbrConfig
 import dev.strix.core.player.config.TvBufferConfig
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -73,8 +74,14 @@ class DefaultStrixPlayerFactory
         private val fastFallbackPolicy = DefaultLoadErrorHandlingPolicy(1)
 
         override fun mediaSource(option: PlaybackOption, fastFallback: Boolean, startupTune: Boolean): MediaSource {
-            val factory = if (option.headers.isEmpty()) dataSourceFactory else
-                OkHttpDataSource.Factory(streamingClient).setDefaultRequestProperties(option.headers)
+            val factory = if (option.headers.isEmpty()) {
+                dataSourceFactory
+            } else {
+                val scopedClient = streamingClient.newBuilder()
+                    .addNetworkInterceptor(StreamRequestHeaders(option.url.toHttpUrl(), option.headers))
+                    .build()
+                OkHttpDataSource.Factory(scopedClient)
+            }
             val item = MediaItem.Builder().setUri(option.url)
                 .setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                     .setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
