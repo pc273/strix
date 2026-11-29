@@ -19,6 +19,13 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    private val keypadNumberMigration =
+        object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_channels_number ON channels (number)")
+            }
+        }
+
     private val searchIndexMigration =
         object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -49,6 +56,7 @@ object DatabaseModule {
                 PlaylistIdentityMigration,
                 sourcePublicationMigration,
                 searchIndexMigration,
+                keypadNumberMigration,
             ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 

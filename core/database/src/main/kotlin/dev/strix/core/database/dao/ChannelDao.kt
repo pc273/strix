@@ -183,10 +183,19 @@ interface ChannelDao {
     )
     suspend fun searchLimited(match: String, limit: Int): List<ChannelEntity>
 
-    /** The channel with a given fixed keypad number (see [channelNumbersInOrder]). */
-    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND " +
-        "(( (channelId LIKE 'm3u:%' OR channelId LIKE 'addon:%') AND number = :number) OR " +
-        "(channelId NOT LIKE 'm3u:%' AND channelId NOT LIKE 'addon:%' AND channelNumber = :number)) LIMIT 1")
+    /** Seek each numbering scheme independently. Mixed catalogues resolve ties in insertion order. */
+    @Query(
+        """
+        SELECT * FROM channels INDEXED BY index_channels_number
+        WHERE number = :number AND isPrimary = 1 AND channelNumber > 0
+          AND (channelId LIKE 'm3u:%' OR channelId LIKE 'addon:%')
+        UNION ALL
+        SELECT * FROM channels INDEXED BY index_channels_channelNumber
+        WHERE channelNumber = :number AND isPrimary = 1 AND channelNumber > 0
+          AND channelId NOT LIKE 'm3u:%' AND channelId NOT LIKE 'addon:%'
+        ORDER BY rowid LIMIT 1
+        """,
+    )
     suspend fun findByNumber(number: Int): ChannelEntity?
 
     @Query("SELECT * FROM channels WHERE playlistNumberKey = :key AND isPrimary = 1 AND channelNumber > 0 LIMIT 2")
@@ -206,10 +215,16 @@ interface ChannelDao {
         channelId: String,
     ): Int
 
-    @Query("SELECT * FROM channels WHERE channelNumber > 0 AND isPrimary = 1 ORDER BY channelNumber ASC LIMIT 1")
+    @Query(
+        "SELECT * FROM channels INDEXED BY index_channels_channelNumber " +
+            "WHERE channelNumber > 0 AND isPrimary = 1 ORDER BY channelNumber ASC LIMIT 1",
+    )
     suspend fun firstNumbered(): ChannelEntity?
 
-    @Query("SELECT * FROM channels WHERE channelNumber > 0 AND isPrimary = 1 ORDER BY channelNumber DESC LIMIT 1")
+    @Query(
+        "SELECT * FROM channels INDEXED BY index_channels_channelNumber " +
+            "WHERE channelNumber > 0 AND isPrimary = 1 ORDER BY channelNumber DESC LIMIT 1",
+    )
     suspend fun lastNumbered(): ChannelEntity?
 
     /** A live sibling of the same logical channel that has a provider EPG id. */
@@ -222,9 +237,10 @@ interface ChannelDao {
     @Query("SELECT DISTINCT name, epgChannelId FROM channels WHERE epgChannelId IS NOT NULL AND epgChannelId != ''")
     suspend fun epgChannelNames(): List<EpgChannelName>
 
-    /** The next channel (representative) in playlist order, for D-pad zapping. */
+    /** Seek the next representative in playlist order without scanning and sorting primary rows. */
     @Query(
-        "SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND sortIndex > " +
+        "SELECT * FROM channels INDEXED BY index_channels_sortIndex " +
+            "WHERE isPrimary = 1 AND channelNumber > 0 AND sortIndex > " +
             "(SELECT sortIndex FROM channels WHERE channelId = :channelId) " +
             "ORDER BY sortIndex ASC LIMIT 1",
     )
@@ -232,7 +248,8 @@ interface ChannelDao {
 
     /** The previous channel (representative) in playlist order. */
     @Query(
-        "SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND sortIndex < " +
+        "SELECT * FROM channels INDEXED BY index_channels_sortIndex " +
+            "WHERE isPrimary = 1 AND channelNumber > 0 AND sortIndex < " +
             "(SELECT sortIndex FROM channels WHERE channelId = :channelId) " +
             "ORDER BY sortIndex DESC LIMIT 1",
     )
@@ -384,5 +401,6 @@ interface ChannelDao {
         clearFts()
         insertChannels(channels)
         insertFts(fts)
+        finishSearchIndex(fts.size)
     }
 }

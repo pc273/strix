@@ -26,6 +26,7 @@ import androidx.room.PrimaryKey
         Index(value = ["epgBaseKey"]),
         Index(value = ["category"]),
         Index(value = ["channelNumber"]),
+        Index(value = ["number"]),
         Index(value = ["playlistNumberKey"]),
     ],
 )

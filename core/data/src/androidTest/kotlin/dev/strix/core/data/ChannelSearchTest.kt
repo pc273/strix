@@ -103,6 +103,7 @@ class ChannelSearchTest {
                 val databasePath = context.getDatabasePath(StrixDatabase.NAME)
                 // Restore the version 4 schema and seed the search documents written by the old importer.
                 SQLiteDatabase.openDatabase(databasePath.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                    db.execSQL("DROP INDEX index_channels_number")
                     db.execSQL("DELETE FROM channels_fts")
                     val insertDocument = "INSERT INTO channels_fts (channelId, name, groupTitle) VALUES (?, ?, ?)"
                     db.execSQL(insertDocument, arrayOf(current.id.value, "Formerstation", "Formerregion"))
@@ -114,7 +115,7 @@ class ChannelSearchTest {
                 try {
                     val dao = upgraded.channelDao()
                     assertEquals(expected, dao.findByNumber(41))
-                    assertEquals(5, upgraded.openHelper.readableDatabase.version)
+                    assertEquals(6, upgraded.openHelper.readableDatabase.version)
                     assertSearch(dao, "formerstation*")
                     assertSearch(dao, "formerregion*")
                     assertSearch(dao, "currentstation*", current.id.value)

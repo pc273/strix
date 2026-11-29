@@ -12,6 +12,7 @@
 - Keep the selected provider and its channel list together when Android stops Strix during setup or sync.
 - Channel changes reuse the provider settings already read at launch.
 - When a playlist repeats a channel, search shows it once using its latest name and provider group.
+- Reduce database work for channel stepping, keypad entry and browsing All Channels.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.
