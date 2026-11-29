@@ -79,7 +79,13 @@ class M3uParser {
     ) {
         val option = line.substring(VLC_OPTION.length)
         val separator = option.indexOf('=')
-        if (separator > 0) PlaylistHeaders.put(into, option.substring(0, separator), option.substring(separator + 1))
+        if (separator <= 0) return
+        val key = option.substring(0, separator)
+        // Some generators write the option twice: `#EXTVLCOPT:k=#EXTVLCOPT:k=value`.
+        var value = option.substring(separator + 1)
+        val repeated = "$VLC_OPTION$key="
+        while (value.startsWith(repeated, ignoreCase = true)) value = value.substring(repeated.length)
+        PlaylistHeaders.put(into, key, value)
     }
 
     private fun httpOption(

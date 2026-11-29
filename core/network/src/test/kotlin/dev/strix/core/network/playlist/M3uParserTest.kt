@@ -158,13 +158,27 @@ class M3uParserTest {
             parse(
                 """
                 #EXTINF:-1 tvg-id="a",A
-                #EXTVLCOPT:http-user-agent=#EXTVLCOPT:http-user-agent=Doubled
+                #EXTVLCOPT:http-referrer=#EXTHTTP:{}
                 #EXTHTTP:{"Authorization":"Bearer secret","Cookie":"s=1","Referer":"http://ok/\r\nX-Evil: 1"}
                 http://host/a.m3u8|Cookie=s%3D1&Origin=http://o.example
                 """.trimIndent(),
             ).single()
 
         assertThat(PlaylistHeaders.decode(channel.requestHeaders)).containsExactly("Origin", "http://o.example")
+    }
+
+    @Test
+    fun `unwraps an option a generator wrote twice`() {
+        val channel =
+            parse(
+                """
+                #EXTINF:-1 tvg-id="a",A
+                #EXTVLCOPT:http-user-agent=#EXTVLCOPT:http-user-agent=Mozilla/5.0 (TV)
+                http://host/a.m3u8
+                """.trimIndent(),
+            ).single()
+
+        assertThat(PlaylistHeaders.decode(channel.requestHeaders)).containsExactly("User-Agent", "Mozilla/5.0 (TV)")
     }
 
     @Test
