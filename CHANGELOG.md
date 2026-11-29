@@ -2,42 +2,47 @@
 
 ## Unreleased
 
-- Highlight the focused TV guide row with a blue outline. The current-time marker updates every minute and the schedule advances at each half-hour.
-- A failed guide refresh keeps the previous schedule available.
-- Import channel categories offline.
-- Keep commas in channel names when importing M3U playlists.
+## 0.8.0 — TV playback, channel navigation and guide
+
+### Playback and remote controls
+
 - On TV, check the saved provider while the opening screen is being drawn so playback can start preparing earlier.
-- Keep private playlist URLs out of saved channel IDs and unnamed channel labels. Existing favourites, groups, numbers and backup source order carry over when upgrading or restoring a backup.
-- Keep the previous catalogue when a configured playlist contains no playable channels.
-- Keep the selected provider and its channel list together when Android stops Strix during setup or sync.
-- Channel changes reuse the provider settings already read at launch.
-- When a playlist repeats a channel, search shows it once using its latest name and provider group.
-- Reduce database work for channel stepping, keypad entry and browsing All Channels.
-- Browse the phone catalogue in pages and select channels across pages.
-- Keep addon playback headers on the selected stream’s origin, including when media resources or redirects use another host.
-- After at least 20 seconds in standby or away from Strix, a playing, seekable live channel catches up while leaving room for your adaptive buffer. Paused programmes stay paused, and on-demand videos resume where you left them.
-- Start a healthy grouped IPTV channel before looking up its other sources. A remembered working source keeps its priority, and an intentionally paused stream waits for resume before retrying.
-- On TV, press Back to erase the last digit of a channel number. Erasing the final digit cancels the tune and keeps you on the current screen.
+- Start fullscreen playback from the last watched or first available member of a saved group before loading its channel list.
 - On TV, quick CH+ and CH− presses now advance in the order you press them. Returning to the list or entering a channel number clears pending steps.
-- Reuse channel names when refining a TV search in Favourites or a custom group. Results keep their original group numbers and load as you browse.
+- On TV, press Back to erase the last digit of a channel number. Erasing the final digit cancels the tune and keeps you on the current screen.
 - Reduce lookup time for CH+, CH−, and keypad tuning in All Channels. Tuning a saved library channel by its assigned number can start before its list position is known.
 - On TV, channel keys reuse recent favourite positions. After playback settles, the list prepares one page around the current channel and loads more rows as you browse.
-- Start fullscreen playback from the last watched or first available member of a saved group before loading its channel list.
-- After tuning from the TV guide, channel keys and Back follow the selected channel. A guide selection within the active saved group keeps its group order.
-- TV search shows when there are no matches.
-- Fetch the first guide after setup and settled playback.
-- Keep TV source rows tied to the same source when reordering. TV settings have French labels and accessible toggle states, and phone sync confirms when the TV has already applied settings.
+- Number IPTV and addon channels from 1 in Favourites and custom groups. Use the remote keypad to tune by position in the active group.
+- Tune a saved-group number without loading every channel row.
+- After at least 20 seconds in standby or away from Strix, a playing, seekable live channel catches up while leaving room for your adaptive buffer. Paused programmes stay paused, and on-demand videos resume where you left them.
+- Reuse the saved provider settings on channel changes, including immediately after setup or sync.
+- On TV, play a source, reorder backups, or add an IPTV or addon backup from one Sources screen. Hold OK in fullscreen to open it.
+- Start a healthy grouped IPTV channel before looking up its other sources. A remembered working source keeps its priority, and an intentionally paused stream waits for resume before retrying.
 - Choosing Auto-play in Sources now reapplies the current source order and last-working preference, including on the channel already playing.
-- Guide settings report invalid URLs and refresh results.
-- Use browser setup for public links on your home network. Enter private playlists and Xtream logins directly on TV or transfer them using encrypted phone sync.
-- Phone sync reports when the TV has already applied settings.
+- Keep addon playback headers on the selected stream’s origin, including when media resources or redirects use another host.
 
+### Channel browsing and programme guide
+
+- Reuse channel names when refining a TV search in Favourites or a custom group. Results keep their original group numbers and load as you browse.
+- Reduce the database work needed to browse large playlists in All Channels and the TV guide.
+- When a playlist repeats a channel, search shows it once using its latest name and provider group. Existing catalogues get the same correction on upgrade. TV search now tells you when there are no matches.
+- Press OK on a TV guide row to watch that channel. Strix can open the guide from the remote’s Guide key on devices that deliver it to the app.
+- After tuning from the TV guide, channel keys and Back follow the selected channel. A guide selection within the active saved group keeps its group order.
+- Highlight the focused TV guide row with a blue outline. The current-time marker updates every minute and the schedule advances at each half-hour.
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.
+- Download the first guide automatically after setup and settled playback. A failed refresh keeps the previous guide available, and TV guide settings now report invalid URLs and refresh results.
 - Let fullscreen playback start before loading Now/Next. After a channel refresh, wait for the TV to settle before downloading the guide in the background.
-- On TV, play a source, reorder backups, or add an IPTV or addon backup from one Sources screen. Hold OK in fullscreen to open it.
-- Press OK on a TV guide row to watch that channel. Strix can open the guide from the remote’s Guide key on devices that deliver it to the app.
-- Number IPTV and addon channels from 1 in Favourites and custom groups. Use the remote keypad to tune by position in the active group.
+
+### Setup and imports
+
+- Use browser setup for public links on your home network. Enter private playlists and Xtream logins directly on TV or transfer them using encrypted phone sync.
+- Keep the selected provider and its channel list together when Android stops Strix during setup or sync.
+- Keep the previous catalogue if a configured playlist has no playable channels or new source settings fail to save. Recover the catalogue when upgrading an early installation.
+- Keep private playlist URLs out of saved channel IDs and unnamed channel labels. Existing favourites, groups, numbers and backup source order carry over when upgrading or restoring a backup.
+- Keep commas in channel names when importing M3U playlists.
+- Import channel categories offline and browse large phone catalogues in pages. Bulk selection works across pages.
+- Keep focus on the selected source when reordering. TV menus and status messages are available in French, toggles expose their state to accessibility services, and phone sync reports when the TV has already applied settings.
 
 ## 0.7.9 — TV playback and remote controls
 
