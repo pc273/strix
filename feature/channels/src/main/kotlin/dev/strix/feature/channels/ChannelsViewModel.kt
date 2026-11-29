@@ -458,7 +458,7 @@ class ChannelsViewModel
             val pending = preferences.pendingGuideRefresh
             manualGuideJob = viewModelScope.launch {
                 guideMessage.value = R.string.guide_refreshing
-                if (epgRepository.refresh()) {
+                if (refreshGuide()) {
                     preferences.finishGuideRefresh(pending)
                     guideRevision.value++
                     guideMessage.value = R.string.guide_updated
@@ -775,6 +775,7 @@ class ChannelsViewModel
                     credentialStore.current()?.let { refresh(it, resumeStartup = true) }
                 } else {
                     schedulePendingGuide()
+                    scheduleFreshnessCheck()
                 }
             }
             // Drive the side-preview stream from the settled focus, but only while
@@ -925,6 +926,7 @@ class ChannelsViewModel
         fun onAppResumed() {
             controller.resume()
             foreground.value = true
+            if (!starting.value) scheduleFreshnessCheck()
         }
 
         /**
@@ -1007,6 +1009,7 @@ class ChannelsViewModel
                 errorRes.value = null
                 when (channelRepository.refreshFrom(source)) {
                     is StrixResult.Success -> {
+                        preferences.lastPlaylistCheckAt = System.currentTimeMillis()
                         catalogueRevision.value++
                         if (resumeStartup && mode.value == ScreenMode.Browsing && focusedChannel.value == null) tuneSavedStartup()
                         preferences.requestGuideRefresh()
@@ -1027,8 +1030,19 @@ class ChannelsViewModel
         }
 
         private suspend fun refreshGuideAfterImport(pending: String) {
-            // Restart the wait if the channel changes, fullscreen stops playing,
-            // or the app goes into the background before the download starts.
+            if (awaitGuideWindow() && preferences.pendingGuideRefresh == pending && refreshGuide()) {
+                preferences.finishGuideRefresh(pending)
+                guideRevision.value++
+            }
+        }
+
+        /**
+         * Waits until playback has settled (or the list is being browsed) for
+         * [EPG_INGEST_DELAY_MS]; returns false if the guide is turned off meanwhile.
+         * Restarts the wait if the channel changes, fullscreen stops playing, or the app
+         * goes into the background.
+         */
+        private suspend fun awaitGuideWindow(): Boolean {
             val readyToDownload =
                 combine(foreground, mode, isPlaying) { active, screen, playing ->
                     active && (screen == ScreenMode.Browsing || playing)
@@ -1037,9 +1051,71 @@ class ChannelsViewModel
                 combine(epgEnabled, readyToDownload, playingId, ::Triple)
                     .debounce { (enabled, ready) -> if (enabled && ready) EPG_INGEST_DELAY_MS else 0L }
                     .first { (enabled, ready) -> !enabled || ready }
-            if (request.first && preferences.pendingGuideRefresh == pending && epgRepository.refresh()) {
+            return request.first
+        }
+
+        private suspend fun refreshGuide(): Boolean {
+            preferences.lastGuideAttemptAt = System.currentTimeMillis()
+            val ok = epgRepository.refresh()
+            if (ok) preferences.lastGuideRefreshAt = System.currentTimeMillis()
+            return ok
+        }
+
+        private var freshnessJob: Job? = null
+
+        /** On launch and return to Strix: refresh a stale guide or playlist, behind the settle gate. */
+        private fun scheduleFreshnessCheck() {
+            if (freshnessJob?.isActive == true) return
+            freshnessJob =
+                viewModelScope.launch {
+                    refreshGuideIfStale()
+                    refreshPlaylistIfStale()
+                }
+        }
+
+        private suspend fun refreshGuideIfStale() {
+            if (!preferences.epgEnabled || preferences.pendingGuideRefresh != null || !awaitGuideWindow()) return
+            if (!guideIsStale(System.currentTimeMillis())) return
+            preferences.requestGuideRefresh()
+            val pending = preferences.pendingGuideRefresh
+            if (pending != null && refreshGuide()) {
                 preferences.finishGuideRefresh(pending)
                 guideRevision.value++
+            }
+        }
+
+        /** Older than 12 h or ending within 6 h; a missing or broken source is retried hourly at most. */
+        private suspend fun guideIsStale(now: Long): Boolean {
+            if (now - preferences.lastGuideAttemptAt < GUIDE_RETRY_MS) return false
+            val endsSoon = epgRepository.latestStopSec()?.let { it * 1000 < now + GUIDE_AHEAD_MS } ?: true
+            return endsSoon || now - preferences.lastGuideRefreshAt >= STALE_AFTER_MS
+        }
+
+        // Only during settled fullscreen playback, when the list is off screen, and only
+        // writes when a playlist changed (conditional GET), so the list never visibly reloads.
+        private suspend fun refreshPlaylistIfStale() {
+            if (System.currentTimeMillis() - preferences.lastPlaylistCheckAt < STALE_AFTER_MS) return
+            combine(foreground, mode, isPlaying) { active, screen, playing ->
+                active && screen == ScreenMode.Fullscreen && playing
+            }.distinctUntilChanged()
+                .debounce { settled -> if (settled) EPG_INGEST_DELAY_MS else 0L }
+                .first { it }
+            val source = credentialStore.current() ?: return
+            if (refreshing.value) return
+            refreshing.value = true
+            try {
+                when (channelRepository.refreshIfChanged(source)) {
+                    null -> preferences.lastPlaylistCheckAt = System.currentTimeMillis()
+                    is StrixResult.Success -> {
+                        preferences.lastPlaylistCheckAt = System.currentTimeMillis()
+                        catalogueRevision.value++
+                        preferences.requestGuideRefresh()
+                        schedulePendingGuide()
+                    }
+                    is StrixResult.Failure -> Unit
+                }
+            } finally {
+                refreshing.value = false
             }
         }
 
@@ -1061,5 +1137,8 @@ class ChannelsViewModel
 
             const val FULLSCREEN_EPG_DELAY_MS = 750L
             const val EPG_INGEST_DELAY_MS = 25_000L
+            const val STALE_AFTER_MS = 12 * 60 * 60 * 1000L
+            const val GUIDE_AHEAD_MS = 6 * 60 * 60 * 1000L
+            const val GUIDE_RETRY_MS = 60 * 60 * 1000L
         }
     }

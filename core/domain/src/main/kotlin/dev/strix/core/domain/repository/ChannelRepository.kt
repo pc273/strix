@@ -71,4 +71,10 @@ interface ChannelRepository {
      * Returns the number of channels imported on success.
      */
     suspend fun refreshFrom(source: StreamSourceConfig): StrixResult<Int>
+
+    /**
+     * Background refresh: like [refreshFrom], but returns null without touching the
+     * catalogue (no writes, no list invalidation) when every playlist reports it is unchanged.
+     */
+    suspend fun refreshIfChanged(source: StreamSourceConfig): StrixResult<Int>? = refreshFrom(source)
 }

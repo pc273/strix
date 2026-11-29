@@ -59,4 +59,8 @@ interface EpgProgrammeDao {
 
     @Query("SELECT COUNT(*) FROM epg_programmes")
     suspend fun count(): Int
+
+    /** End of the last stored programme (epoch seconds), or null for an empty guide. */
+    @Query("SELECT MAX(stopSec) FROM epg_programmes")
+    suspend fun latestStopSec(): Long?
 }

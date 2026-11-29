@@ -19,6 +19,7 @@ Media is rendered once with ffmpeg into tools/bench/media/ (gitignored).
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import pathlib
 import re
@@ -235,11 +236,13 @@ def make_handler(state, cfg, port_role):
                 return self.control(path, query)
             if state.rtt_ms:
                 time.sleep(state.rtt_ms / 1000)
-            if path == "/playlist.m3u":
-                self.send(200, cfg["playlist"], "audio/x-mpegurl")
-                return 200, ""
-            if path == "/backup.m3u":
-                self.send(200, cfg["backup"], "audio/x-mpegurl")
+            if path in ("/playlist.m3u", "/backup.m3u"):
+                body = cfg["playlist" if path == "/playlist.m3u" else "backup"]
+                etag = '"%s"' % hashlib.sha256(body).hexdigest()[:16]
+                if self.headers.get("If-None-Match") == etag:
+                    self.send(304, extra={"ETag": etag})
+                    return 304, "not-modified"
+                self.send(200, body, "audio/x-mpegurl", {"ETag": etag})
                 return 200, ""
             if path in ("/epg.xml", "/epg-stale.xml"):
                 body = build_epg(stale=path == "/epg-stale.xml")

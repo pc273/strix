@@ -34,6 +34,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import dev.strix.core.model.PlaylistIdentity
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -261,6 +262,39 @@ class ChannelRepositoryImpl
         override suspend fun refreshFrom(source: StreamSourceConfig): StrixResult<Int> =
             refreshFrom(source) {}
 
+        override suspend fun refreshIfChanged(source: StreamSourceConfig): StrixResult<Int>? =
+            withContext(dispatchers.io) {
+                val urls = (source as? StreamSourceConfig.Combined)?.playlistUrls.orEmpty()
+                if (urls.isNotEmpty() && playlistsUnchanged(urls)) null else refreshFrom(source)
+            }
+
+        /** Conditional GETs: true only when every playlist answers 304 Not Modified. */
+        private fun playlistsUnchanged(urls: List<String>): Boolean {
+            val saved = preferences.playlistValidators
+            return urls.all { url ->
+                val validator = saved[PlaylistIdentity.digest(url)]
+                validator != null && notModified(url, validator)
+            }
+        }
+
+        private fun notModified(
+            url: String,
+            validator: String,
+        ): Boolean {
+            val builder = Request.Builder().url(url)
+            when {
+                validator.startsWith(ETAG) -> builder.header("If-None-Match", validator.removePrefix(ETAG))
+                validator.startsWith(MODIFIED) -> builder.header("If-Modified-Since", validator.removePrefix(MODIFIED))
+                else -> return false
+            }
+            return runCatching {
+                okHttpClient.newCall(builder.build()).execute().use { it.code == HTTP_NOT_MODIFIED }
+            }.getOrDefault(false)
+        }
+
+        private fun validator(response: okhttp3.Response): String? =
+            response.header("ETag")?.let { ETAG + it } ?: response.header("Last-Modified")?.let { MODIFIED + it }
+
         internal suspend fun refreshFrom(source: StreamSourceConfig, beforeCommit: suspend () -> Unit): StrixResult<Int> =
             withContext(dispatchers.io) {
                 when (source) {
@@ -274,13 +308,16 @@ class ChannelRepositoryImpl
         private suspend fun importCombined(config: StreamSourceConfig.Combined, beforeCommit: suspend () -> Unit): StrixResult<Int> =
             try {
                 val addonChannels = if (config.playlistUrls.isEmpty()) importAddonChannels(config.addonUrls) else emptyList()
+                val validators = HashMap<String, String>()
                 database.withTransaction {
                     dao.clearChannels()
                     dao.clearFts()
                     var count = 0
+                    validators.clear()
                     for ((sourceIndex, url) in config.playlistUrls.withIndex()) {
                         okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
                             if (!response.isSuccessful) throw IOException("Playlist HTTP ${response.code}")
+                            validator(response)?.let { validators[PlaylistIdentity.digest(url)] = it }
                             val body = response.body ?: throw IOException("Empty playlist")
                             body.charStream().buffered().useLines { lines ->
                                 val channels =
@@ -300,7 +337,8 @@ class ChannelRepositoryImpl
                     dao.finalizeGroupsInPlaylistOrder(count)
                     beforeCommit()
                     count
-                }.asSuccess()
+                }.also { preferences.playlistValidators = validators }
+                    .asSuccess()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: SourceInstaller.Failure) {
@@ -390,6 +428,9 @@ class ChannelRepositoryImpl
             const val CHANNEL_ID_BATCH_SIZE = 400
             const val PAGE_SIZE = 40
             const val MAX_FETCH_ATTEMPTS = 3
+            const val HTTP_NOT_MODIFIED = 304
+            const val ETAG = "etag:"
+            const val MODIFIED = "modified:"
             val PLAYLIST_ID_HASH = Regex("[0-9a-f]{24}")
 
             // Big enough that ordinary row-by-row scrolling never triggers a jump, small
