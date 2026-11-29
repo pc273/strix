@@ -89,14 +89,41 @@ class KeypadZapControllerTest {
         }
 
     @Test
-    fun `backspace removes the last digit`() =
+    fun `editing the number restarts the idle timer`() =
         runTest {
-            val controller = KeypadZapController(backgroundScope, onCommit = {})
+            val committed = mutableListOf<Int>()
+            val controller =
+                KeypadZapController(backgroundScope, idleCommitMs = 1_000, onCommit = { committed += it })
 
             controller.append('1')
             controller.append('2')
+            advanceTimeBy(900)
             controller.backspace()
 
             assertThat(controller.input.value).isEqualTo("1")
+            advanceTimeBy(100)
+            runCurrent()
+            assertThat(committed).isEmpty()
+
+            advanceTimeBy(900)
+            runCurrent()
+            assertThat(committed).containsExactly(1)
+        }
+
+    @Test
+    fun `removing the only digit cancels the pending tune`() =
+        runTest {
+            val committed = mutableListOf<Int>()
+            val controller =
+                KeypadZapController(backgroundScope, idleCommitMs = 1_000, onCommit = { committed += it })
+
+            controller.append('1')
+            advanceTimeBy(900)
+            controller.backspace()
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertThat(controller.input.value).isEmpty()
+            assertThat(committed).isEmpty()
         }
 }

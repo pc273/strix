@@ -132,7 +132,7 @@ fun ChannelsScreen(
 
     var searchFocused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
-    var keypadConfirm by remember { mutableStateOf<Key?>(null) }
+    var keypadConsumedKey by remember { mutableStateOf<Key?>(null) }
     var channelMenu by remember { mutableStateOf(false) }
     var menuRowId by remember { mutableStateOf<String?>(null) }
     val menuRowFocus = remember { FocusRequester() }
@@ -166,6 +166,9 @@ fun ChannelsScreen(
     }
 
     BackHandler(enabled = editing && !menu && mode == ScreenMode.Browsing) { exitSearch(true) }
+    BackHandler(enabled = keypadInput.isNotEmpty() && !editing && !menu && !starting) {
+        viewModel.keypad.backspace()
+    }
     LaunchedEffect(restoreFocus, channels?.itemCount, mode, menu) {
         if (restoreFocus > 0 && !menu && mode == ScreenMode.Browsing) {
             if (returnToMenu || returnToSearch) {
@@ -261,8 +264,9 @@ fun ChannelsScreen(
                         }
                         return@onPreviewKeyEvent true
                     }
-                    if (event.key == keypadConfirm) {
-                        if (event.type == KeyEventType.KeyUp) keypadConfirm = null
+                    // Consume the release even if the press cleared the last digit.
+                    if (event.key == keypadConsumedKey) {
+                        if (event.type == KeyEventType.KeyUp) keypadConsumedKey = null
                         return@onPreviewKeyEvent true
                     }
                     if (event.type != KeyEventType.KeyDown || menu) return@onPreviewKeyEvent false
@@ -276,12 +280,17 @@ fun ChannelsScreen(
                             true
                         }
                         viewModel.keypad.input.value.isEmpty() -> false
+                        event.key == Key.Back -> {
+                            keypadConsumedKey = event.key
+                            viewModel.keypad.backspace()
+                            true
+                        }
                         event.key == Key.Backspace || event.key == Key.Delete -> {
                             viewModel.keypad.backspace()
                             true
                         }
                         event.key == Key.DirectionCenter || event.key == Key.Enter -> {
-                            keypadConfirm = event.key
+                            keypadConsumedKey = event.key
                             viewModel.keypad.commitNow()
                             true
                         }

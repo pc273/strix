@@ -17,6 +17,7 @@
 - Keep addon playback headers on the selected stream’s origin, including when media resources or redirects use another host.
 - After at least 20 seconds in standby or away from Strix, a playing, seekable live channel catches up while leaving room for your adaptive buffer. Paused programmes stay paused, and on-demand videos resume where you left them.
 - Start a healthy grouped IPTV channel before looking up its other sources. A remembered working source keeps its priority, and an intentionally paused stream waits for resume before retrying.
+- On TV, press Back to erase the last digit of a channel number. Erasing the final digit cancels the tune and keeps you on the current screen.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.
