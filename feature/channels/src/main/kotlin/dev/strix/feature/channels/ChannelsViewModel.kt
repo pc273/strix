@@ -527,7 +527,7 @@ class ChannelsViewModel
                             try { addonClient.streams(ref, config?.addonUrls.orEmpty()).map { o -> o.copy(title = "${runCatching { java.net.URI(addonClient.referenceProvider(ref,config?.addonUrls.orEmpty()).orEmpty()).host }.getOrNull().orEmpty()} · ${o.title ?: "Stream"}") } }
                             catch (e: CancellationException) { throw e }
                             catch (e: Exception) { emptyList() }
-                        } else listOf(PlaybackOption(ref, title = "IPTV · ${runCatching { java.net.URI(ref).host }.getOrNull().orEmpty()}"))
+                        } else listOf(ChannelSources.iptvOption(ref, channel, channelRepository, "IPTV · ${runCatching { java.net.URI(ref).host }.getOrNull().orEmpty()}"))
                         ensureActive()
                         if (generation != addonGeneration) return@launch
                         options.forEach { if (found.size < 120) found.putIfAbsent(it.url to it.headers,it) }
@@ -559,7 +559,7 @@ class ChannelsViewModel
                 val config = credentialStore.current() as? StreamSourceConfig.Combined
                 if(ref.startsWith("addon:")) {
                     if(ChannelSources.allowed(ref,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(ref,config?.addonUrls.orEmpty()) else emptyList()
-                } else listOf(PlaybackOption(ref))
+                } else listOf(ChannelSources.iptvOption(ref, channel, channelRepository))
             }, onWorking = { preferences.remember(channel,it) })
         }
         fun playChoice(channel: Channel, option: PlaybackOption) {
@@ -791,7 +791,7 @@ class ChannelsViewModel
                     if (reference.startsWith("addon:")) {
                         val source = credentialStore.current() as? StreamSourceConfig.Combined
                         if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(reference, source?.addonUrls.orEmpty()) else emptyList()
-                    } else listOf(PlaybackOption(reference))
+                    } else listOf(ChannelSources.iptvOption(reference, channel, channelRepository))
                 },
                 onWorking = { preferences.remember(channel, it) },
                 explicitTune = explicitTune,

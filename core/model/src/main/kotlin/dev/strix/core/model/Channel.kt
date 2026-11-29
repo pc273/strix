@@ -37,6 +37,8 @@ data class Channel(
     val customRemoteNumber: Int? = null,
     /** Portable identity for custom numbers and remembered sources in a combined playlist. */
     val playlistNumberKey: String? = null,
+    /** Player headers the playlist asks for, encoded by [PlaylistHeaders]; null for most channels. */
+    val requestHeaders: String? = null,
 ) {
     /** The label to render in lists: [displayName] when present, otherwise [name]. */
     val label: String get() = displayName.ifBlank { name }

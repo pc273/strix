@@ -29,6 +29,7 @@ fun ChannelEntity.toDomain(): Channel =
         epgChannelId = epgChannelId,
         category = category,
         playlistNumberKey = playlistNumberKey,
+        requestHeaders = requestHeaders,
     )
 
 /**
@@ -61,6 +62,7 @@ fun Channel.toEntity(sortIndex: Int): ChannelEntity {
         epgBaseKey = ChannelQuality.epgBaseKey(quality),
         // Prefer the category resolved at import (iptv-org); else keyword fallback.
         category = category.ifBlank { ChannelClassifier.classify(name, group).label },
+        requestHeaders = requestHeaders,
     )
 }
 

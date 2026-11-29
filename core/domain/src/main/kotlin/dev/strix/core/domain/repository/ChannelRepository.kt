@@ -63,6 +63,9 @@ interface ChannelRepository {
 
     suspend fun hasAlternate(id: ChannelId): Boolean = variants(id).any { it.id != id }
 
+    /** Encoded playlist player headers stored for [streamUrl], or null. */
+    suspend fun requestHeaders(streamUrl: String): String? = null
+
     /**
      * Refreshes the local store from [source] (streaming parse + batched write).
      * Returns the number of channels imported on success.

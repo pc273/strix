@@ -213,6 +213,9 @@ class ChannelRepositoryImpl
                 dao.variantsOf(id.value).map { it.toDomain() }
             }
 
+        override suspend fun requestHeaders(streamUrl: String): String? =
+            withContext(dispatchers.io) { dao.requestHeadersFor(streamUrl) }
+
         override fun pagedChannels(
             query: String?,
             category: String?,

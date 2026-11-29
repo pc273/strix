@@ -5,7 +5,9 @@ import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelId
 import dev.strix.core.model.LiveChannelIdentity
 import dev.strix.core.network.addon.AddonClient
+import dev.strix.core.model.PlaybackOption
 import dev.strix.core.model.PlaybackReferences
+import dev.strix.core.model.PlaylistHeaders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -108,6 +110,25 @@ object ChannelSources {
                 ordered.toList().map { it.reference }.filterNot { it == preferred.reference }
             }
         }
+    }
+
+    /**
+     * IPTV option for [reference] with the playlist's player headers, sent on every request
+     * of that stream. The tuned channel's own URL needs no lookup, keeping the healthy path free.
+     */
+    suspend fun iptvOption(
+        reference: String,
+        channel: Channel?,
+        repo: ChannelRepository,
+        title: String? = null,
+    ): PlaybackOption {
+        val encoded = if (channel?.streamUrl == reference) channel.requestHeaders else repo.requestHeaders(reference)
+        return PlaybackOption(
+            url = reference,
+            headers = PlaylistHeaders.decode(encoded),
+            title = title,
+            headerScope = PlaybackOption.HeaderScope.Stream,
+        )
     }
 
     suspend fun references(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,

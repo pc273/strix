@@ -21,6 +21,40 @@ class StreamRequestHeadersTest {
         }
     }
 
+    @Test
+    fun playlistHeadersFollowEveryRequestOfTheStream() {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        ServerSocket(0, 4, loopback).use { master ->
+            ServerSocket(0, 4, loopback).use { media -> verifyStreamScope(master, media) }
+        }
+    }
+
+    private fun verifyStreamScope(
+        master: ServerSocket,
+        media: ServerSocket,
+    ) {
+        val masterUrl = "http://127.0.0.1:${master.localPort}"
+        val mediaUrl = "http://127.0.0.1:${media.localPort}"
+        val workers = Executors.newFixedThreadPool(2)
+        val client =
+            OkHttpClient
+                .Builder()
+                .addNetworkInterceptor(StreamRequestHeaders(null, mapOf("X-Stream-Token" to "player")))
+                .build()
+        try {
+            val masterSeen = workers.submit<List<String?>> { listOf(receive(master, "$mediaUrl/variant")) }
+            val mediaSeen = workers.submit<List<String?>> { listOf(receive(media), receive(media)) }
+            for (url in listOf("$masterUrl/master", "$mediaUrl/segment")) {
+                client.newCall(Request.Builder().url(url).build()).execute().use { assertEquals(200, it.code) }
+            }
+            assertEquals(listOf("player"), masterSeen.get(5, TimeUnit.SECONDS))
+            assertEquals(listOf("player", "player"), mediaSeen.get(5, TimeUnit.SECONDS))
+        } finally {
+            client.connectionPool.evictAll()
+            workers.shutdownNow()
+        }
+    }
+
     private fun verifyRequestDestinations(
         origin: ServerSocket,
         media: ServerSocket,
