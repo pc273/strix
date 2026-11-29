@@ -26,6 +26,9 @@
 - After tuning from the TV guide, channel keys and Back follow the selected channel. A guide selection within the active saved group keeps its group order.
 - TV search shows when there are no matches.
 - Fetch the first guide after setup and settled playback.
+- Keep TV source rows tied to the same source when reordering. TV settings have French labels and accessible toggle states, and phone sync confirms when the TV has already applied settings.
+- Choosing Auto-play in Sources now reapplies the current source order and last-working preference, including on the channel already playing.
+- Guide settings report invalid URLs and refresh results.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.
