@@ -35,6 +35,8 @@ data class Channel(
     /** Canonical category label resolved at import (iptv-org / classifier), or empty. */
     val category: String = "",
     val customRemoteNumber: Int? = null,
+    /** Portable identity for custom numbers and remembered sources in a combined playlist. */
+    val playlistNumberKey: String? = null,
 ) {
     /** The label to render in lists: [displayName] when present, otherwise [name]. */
     val label: String get() = displayName.ifBlank { name }

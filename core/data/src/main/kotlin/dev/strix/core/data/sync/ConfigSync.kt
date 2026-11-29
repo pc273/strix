@@ -44,7 +44,7 @@ class ConfigSync @Inject constructor(
     suspend fun apply(snapshot: JSONObject) = withContext(Dispatchers.IO) { lock.withLock {
         require(snapshot.getInt("version") == 1)
         val source = parseSource(snapshot.getJSONObject("source"))
-        val favourites = strings(snapshot.getJSONArray("favourites"), 5000, 4096)
+        val favourites = strings(snapshot.getJSONArray("favourites"), 5000, 4096).map(PlaylistIdentity::savedId).distinct()
         val arr = snapshot.getJSONArray("library")
         require(arr.length() <= 500)
         val library = (0 until arr.length()).map { i ->
@@ -78,7 +78,7 @@ class ConfigSync @Inject constructor(
         prefs.library = library; prefs.favourites = favourites; prefs.epgUrl = epg
         prefs.epgEnabled = snapshot.optBoolean("epgEnabled", prefs.epgEnabled)
         prefs.startupFullscreen = full; prefs.startFavourites = fav; prefs.cycle = cycle
-        prefs.autoStream = auto; prefs.lastId = last; prefs.groups = groups; prefs.startupGroup = validStartupGroup; prefs.hideImportedCategories = hideImported; prefs.sourceGroups = sourceGroups; prefs.disabledAddons = disabled; prefs.channelNumbers = numbers
+        prefs.autoStream = auto; prefs.lastId = last?.let(PlaylistIdentity::savedId); prefs.groups = groups; prefs.startupGroup = validStartupGroup; prefs.hideImportedCategories = hideImported; prefs.sourceGroups = sourceGroups; prefs.disabledAddons = disabled; prefs.channelNumbers = numbers
         prefs.homeListVisibility = homeLists.copy(
             allChannels = snapshot.optBoolean("showAllChannels", homeLists.allChannels),
             favourites = snapshot.optBoolean("showFavourites", homeLists.favourites),

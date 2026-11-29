@@ -2,8 +2,11 @@ package dev.strix
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.strix.core.data.TvPreferences
 import dev.strix.core.domain.onboarding.CredentialStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,7 +18,8 @@ import javax.inject.Inject
 class RootViewModel
     @Inject
     constructor(
-        private val credentialStore: CredentialStore,
+        credentialStore: Lazy<CredentialStore>,
+        preferences: TvPreferences,
     ) : ViewModel() {
         private val mutableStartRoute = MutableStateFlow<String?>(null)
 
@@ -23,9 +27,10 @@ class RootViewModel
         val startRoute: StateFlow<String?> = mutableStartRoute.asStateFlow()
 
         init {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
+                preferences.migratePlaylistIds()
                 mutableStartRoute.value =
-                    if (credentialStore.current() != null) Routes.CHANNELS else Routes.ONBOARDING
+                    if (credentialStore.get().current() != null) Routes.CHANNELS else Routes.ONBOARDING
             }
         }
     }

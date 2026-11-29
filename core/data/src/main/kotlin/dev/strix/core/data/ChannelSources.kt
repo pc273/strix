@@ -22,10 +22,18 @@ object ChannelSources {
     fun encode(groups: Map<String, List<String>>): JSONObject = JSONObject().apply {
         validate(groups); groups.forEach { (id, refs) -> put(id, JSONArray(refs)) }
     }
-    fun decode(o: JSONObject): Map<String, List<String>> = buildMap<String, List<String>> {
+    fun decode(o: JSONObject): Map<String, List<String>> {
         require(o.length() <= 500)
-        o.keys().forEach { key -> val a=o.getJSONArray(key); require(a.length() <= 20); put(key,(0 until a.length()).map(a::getString)) }
-    }.also(::validate)
+        val original = o.keys().asSequence().associateWith { key ->
+            val ids = o.getJSONArray(key)
+            require(ids.length() <= 20)
+            (0 until ids.length()).map(ids::getString)
+        }
+        validate(original)
+        return original.entries.associate { (key, ids) ->
+            dev.strix.core.model.PlaylistIdentity.savedId(key) to ids.map(dev.strix.core.model.PlaylistIdentity::savedId).distinct()
+        }.also(::validate)
+    }
     fun enabled(url: String, disabled: Set<String>, client: AddonClient) = client.providerKey(url) !in disabled
     fun allowed(ref: String, urls: List<String>, disabled: Set<String>, client: AddonClient): Boolean =
         !ref.startsWith("addon:") || client.referenceProvider(ref, urls)?.let { enabled(it,disabled,client) } == true

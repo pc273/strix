@@ -1,6 +1,7 @@
 package dev.strix.core.data
 
 import dev.strix.core.model.Channel
+import dev.strix.core.model.PlaylistIdentity
 import org.json.JSONObject
 
 object ChannelNumbers {
@@ -14,13 +15,11 @@ object ChannelNumbers {
                 if (channel.remoteNumber == number) channel else channel.copy(customRemoteNumber = number)
             }.toList()
 
-    fun key(c: Channel): String {
-        val id = c.id.value
-        val index = if (id.startsWith("m3u:")) id.split(':', limit = 3).getOrNull(1)?.toIntOrNull() else null
-        return if (index != null && index in 0..3) {
-            if (!c.epgChannelId.isNullOrBlank()) "m:$index:e:${c.epgChannelId}" else "m:$index:n:${c.name}"
-        } else "i:$id"
-    }
+    fun key(c: Channel): String =
+        c.playlistNumberKey
+            ?: PlaylistIdentity.playlistNumberKey(c.id.value, c.epgChannelId, c.name)
+            ?: "i:${c.id.value}"
+
     fun validate(values: Map<String, Int>) {
         require(values.size <= MAX && values.values.distinct().size == values.size)
         require(values.all { (k, n) -> k.length in 3..4096 && !k.any(Char::isISOControl) && n in 1..99999 && (k.startsWith("i:") || k.matches(Regex("m:[0-3]:[en]:.+"))) })
@@ -28,7 +27,7 @@ object ChannelNumbers {
     fun encode(values: Map<String, Int>): JSONObject = JSONObject().apply { validate(values); values.forEach { (k,n) -> put(k,n) } }
     fun decode(o: JSONObject): Map<String, Int> = buildMap<String, Int> {
         require(o.length() <= MAX); o.keys().forEach { key -> put(key, o.getInt(key)) }
-    }.also(::validate)
+    }.also(::validate).mapKeys { dev.strix.core.model.PlaylistIdentity.numberKey(it.key) }
     fun assign(old: Map<String,Int>, key: String, number: Int): Map<String,Int> {
         require(number in 1..99999)
         val updated = old.toMutableMap()

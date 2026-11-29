@@ -97,6 +97,7 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
     suspend fun channels(manifestUrl: String): List<Channel> = withContext(Dispatchers.IO) {
         val output = LinkedHashMap<String, Channel>()
         withTimeoutOrNull(CATALOGUE_IMPORT_TIMEOUT_MS) { collectChannels(manifestUrl, output) }
+            ?: throw java.io.IOException("Addon catalogue timed out")
         output.values.toList()
     }
 
@@ -122,8 +123,8 @@ class AddonClient @Inject constructor(client: OkHttpClient) {
                 requests++
                 val extra = listOfNotNull(date, if (page > 0 || extras.any { it.string("name") == "skip" && it.optBoolean("isRequired") }) "skip=$skip" else null).joinToString("&").ifBlank { null }
                 val endpoint = resource(manifestUrl, "catalog", type, id, extra)
-                val items = try { json(endpoint).catalogueItems() }
-                    catch (e: Exception) { if (e is CancellationException) throw e; null } ?: break
+                val data = json(endpoint)
+                val items = data.catalogueItems() ?: data.optJSONArray("metas") ?: throw java.io.IOException("Invalid addon catalogue")
                 if (items.length() == 0) break
                 val before = output.size
                 val group = if (SPORTS.containsMatchIn("$type $name")) "Sports" else name

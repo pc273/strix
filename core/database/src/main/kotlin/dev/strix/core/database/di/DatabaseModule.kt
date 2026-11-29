@@ -25,6 +25,7 @@ object DatabaseModule {
             .databaseBuilder(context, StrixDatabase::class.java, StrixDatabase.NAME)
             .addMigrations(
                 CatalogueMigration,
+                PlaylistIdentityMigration,
             ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 

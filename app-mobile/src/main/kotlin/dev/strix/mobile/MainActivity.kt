@@ -501,7 +501,10 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { goBack() }
         })
-        home()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { prefs.migratePlaylistIds() }
+            home()
+        }
     }
     private fun screen(name: String, title: String, scroll: Boolean = true): LinearLayout {
         cancelTask(); release(); if(page=="player" && name!="player")exitPlayerLayout(); page = name; backAction = { home() }

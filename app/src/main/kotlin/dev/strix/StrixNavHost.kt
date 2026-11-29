@@ -17,16 +17,16 @@ import dev.strix.feature.channels.ChannelsViewModel
 import dev.strix.feature.epg.EpgTimelineRoute
 import dev.strix.feature.onboarding.OnboardingScreen
 import dev.strix.feature.onboarding.SyncScreen
+import kotlinx.coroutines.flow.StateFlow
 
 /** App navigation: onboarding (first run) -> channel home (which hosts its own player). */
 @Composable
-fun StrixNavHost() {
+fun StrixNavHost(startRoute: StateFlow<String?>) {
     StrixTheme {
-        val rootViewModel: RootViewModel = hiltViewModel()
-        val startRoute by rootViewModel.startRoute.collectAsStateWithLifecycle()
+        val route by startRoute.collectAsStateWithLifecycle()
 
         // Wait until we know whether the user has onboarded before building the graph.
-        val start = startRoute ?: return@StrixTheme Box(Modifier.fillMaxSize())
+        val start = route ?: return@StrixTheme Box(Modifier.fillMaxSize())
 
         val navController = rememberNavController()
         NavHost(navController = navController, startDestination = start) {
@@ -35,7 +35,10 @@ fun StrixNavHost() {
                     onSync = { navController.navigate("sync") },
                     onDone = {
                         navController.navigate(Routes.CHANNELS) {
-                            popUpTo(if (navController.previousBackStackEntry?.destination?.route == Routes.CHANNELS) Routes.CHANNELS else Routes.ONBOARDING) { inclusive = true }
+                            val previous = navController.previousBackStackEntry?.destination?.route
+                            popUpTo(if (previous == Routes.CHANNELS) Routes.CHANNELS else Routes.ONBOARDING) {
+                                inclusive = true
+                            }
                             launchSingleTop = true
                         }
                     },

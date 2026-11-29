@@ -1,6 +1,7 @@
 package dev.strix.core.data
 
 import android.content.Context
+import dev.strix.core.model.PlaylistIdentity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -10,6 +11,30 @@ data class HomeListVisibility(val allChannels: Boolean = true, val favourites: B
 @Singleton
 class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     private val prefs = context.getSharedPreferences("tv_preferences", Context.MODE_PRIVATE)
+    /** Called on IO before either app opens its first screen. The marker and values are published together. */
+    fun migratePlaylistIds() {
+        if (prefs.getBoolean("opaque_playlist_ids", false)) return
+        val edit = prefs.edit()
+        prefs.getString("last_id", null)?.let { edit.putString("last_id", PlaylistIdentity.savedId(it)) }
+        prefs.getString("favourites", null)?.let { raw ->
+            edit.putString("favourites", raw.lineSequence().filter(String::isNotBlank).map(PlaylistIdentity::savedId).distinct().joinToString("\n"))
+        }
+        // Preserve malformed legacy settings for recovery, just as the normal readers do.
+        prefs.getString("custom_groups", null)?.let { raw ->
+            runCatching { ChannelGroups.encode(ChannelGroups.decode(org.json.JSONArray(raw))) }
+                .onSuccess { edit.putString("custom_groups", it.toString()) }
+        }
+        prefs.getString("source_groups", null)?.let { raw ->
+            runCatching { ChannelSources.encode(ChannelSources.decode(org.json.JSONObject(raw))) }
+                .onSuccess { edit.putString("source_groups", it.toString()) }
+        }
+        prefs.getString("channel_numbers_v6", null)?.let { raw ->
+            runCatching { ChannelNumbers.encode(ChannelNumbers.decode(org.json.JSONObject(raw))) }
+                .onSuccess { edit.putString("channel_numbers_v6", it.toString()) }
+        }
+        edit.putBoolean("opaque_playlist_ids", true).apply()
+    }
+
     var startupFullscreen: Boolean
         get() = prefs.getBoolean("startup_fullscreen", true)
         set(value) { prefs.edit().putBoolean("startup_fullscreen", value).apply() }
@@ -106,11 +131,28 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
         get() = prefs.getBoolean("prefer_last_working", true)
         set(value) { prefs.edit().putBoolean("prefer_last_working",value).apply() }
     private val working = context.getSharedPreferences("last_working_v6", Context.MODE_PRIVATE)
-    private fun digest(value: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun digest(value: String): String = PlaylistIdentity.digest(value)
+    fun rememberedSource(c: dev.strix.core.model.Channel): ((String) -> Boolean)? {
+        if (!preferLastWorking) return null
+        val current = ChannelNumbers.key(c)
+        val last = working.getString(digest(current), null) ?: run {
+            // Earlier versions hashed the original key before saving the preference.
+            val old = when {
+                current.startsWith("i:url-sha256:") -> "i:" + (c.epgChannelId ?: c.streamUrl)
+                current.contains(":url-sha256:") && current.startsWith("m:") ->
+                    current.substringBefore(":url-sha256:") + ":" + (c.epgChannelId?.takeIf(String::isNotBlank) ?: c.name)
+                current.startsWith("m:") && c.name.startsWith("Channel ") && c.name == PlaylistIdentity.displayName(c.streamUrl) ->
+                    current.substringBefore(":n:") + ":n:" + c.streamUrl
+                else -> return null
+            }
+            working.getString(digest(old), null) ?: return null
+        }
+        return { digest(it) == last }
+    }
     fun prioritise(c: dev.strix.core.model.Channel, refs: List<String>): List<String> {
         if (!preferLastWorking || refs.size < 2) return refs
-        val last = working.getString(digest(ChannelNumbers.key(c)), null) ?: return refs
-        val ref = refs.firstOrNull { digest(it) == last } ?: return refs
+        val matches = rememberedSource(c) ?: return refs
+        val ref = refs.firstOrNull(matches) ?: return refs
         return listOf(ref) + refs.filterNot { it == ref }
     }
     fun remember(c: dev.strix.core.model.Channel, ref: String) {

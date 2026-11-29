@@ -17,6 +17,6 @@ object ChannelGroups {
             ChannelGroup(item.getString("name"), (0 until ids.length()).map { j -> ids.getString(j) }.distinct())
         }
         ChannelGroupRules.validate(groups)
-        return groups
+        return groups.map { group -> group.copy(ids = group.ids.map(dev.strix.core.model.PlaylistIdentity::savedId).distinct()) }
     }
 }

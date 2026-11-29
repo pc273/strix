@@ -3,8 +3,11 @@ package dev.strix.core.data
 import com.google.common.truth.Truth.assertThat
 import dev.strix.core.database.entity.ChannelEntity
 import dev.strix.core.database.entity.ChannelFtsEntity
+import dev.strix.core.database.mapper.toDomain
 import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelId
+import dev.strix.core.model.PlaylistIdentity
+import dev.strix.core.network.playlist.M3uParser
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
@@ -43,6 +46,33 @@ class PlaylistImporterTest {
 
             val sortIndices = sink.allChannels.map { it.sortIndex }
             assertThat(sortIndices).isEqualTo((0 until 25).toList())
+        }
+
+    @Test
+    fun `keeps saved and restored numbers for comma titles without a guide id`() =
+        runTest {
+            val playlist =
+                """
+                #EXTM3U
+                #EXTINF:-1 tvg-chno="4",City, East
+                https://fixture.example/city
+                """.trimIndent()
+            val channels = M3uParser().parse(playlist.lineSequence(), sourceIndex = 0)
+            val sink = RecordingSink()
+            PlaylistImporter().import(channels, sink = sink.sink)
+
+            val imported = sink.allChannels.single().copy(channelNumber = 1)
+            val channel = imported.toDomain()
+            // The saved V6 number key contained only the suffix from the old parser.
+            val saved = mapOf("m:0:n:East" to 42)
+            val restored = saved.mapKeys { PlaylistIdentity.numberKey(it.key) }
+            assertThat(imported.playlistNumberKey).isEqualTo("m:0:n:East")
+            assertThat(restored[ChannelNumbers.key(channel)]).isEqualTo(42)
+            assertThat(ChannelNumbers.importExisting(restored, listOf(channel))).isEqualTo(saved)
+            assertThat(channel.name).isEqualTo("City, East")
+            assertThat(channel.label).isEqualTo("City, East")
+            val indexedChannel = sink.ftsBatches.single().single()
+            assertThat(indexedChannel.name).isEqualTo("City, East")
         }
 
     @Test

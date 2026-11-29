@@ -16,7 +16,18 @@ data class ChannelPage(
     val rows: List<ChannelEntity>,
 )
 
+data class PlaylistChannelId(
+    val playlistNumberKey: String,
+    val channelId: String,
+)
+
 data class EpgChannelName(val name: String, val epgChannelId: String)
+
+data class ChannelNameRow(
+    val channelId: String,
+    val name: String,
+    val displayName: String,
+)
 
 /**
  * Channel data access.
@@ -60,6 +71,13 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE isPrimary = 1 AND category = :category ORDER BY sortIndex ASC")
     fun pagingSourceByCategory(category: String): PagingSource<Int, ChannelEntity>
 
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM channels c JOIN channels active ON active.channelId = :id " +
+            "WHERE c.streamUrl != active.streamUrl AND (c.baseKey = active.baseKey OR " +
+            "(active.epgBaseKey != 'n:' AND c.epgBaseKey = active.epgBaseKey AND c.timeshift = active.timeshift)))",
+    )
+    suspend fun hasAlternate(id: String): Boolean
+
     /** All quality variants of the channel [channelId] belongs to, best first. */
     @Query(
         "SELECT * FROM channels WHERE baseKey = " +
@@ -92,6 +110,20 @@ interface ChannelDao {
     )
     fun searchPagingSource(match: String, category: String? = null): PagingSource<Int, ChannelEntity>
 
+    @Query("SELECT * FROM channels ORDER BY sortIndex, rowid LIMIT :limit OFFSET :offset")
+    suspend fun catalogueWindow(offset: Int, limit: Int): List<ChannelEntity>
+
+    @Query("SELECT COUNT(*) FROM channels WHERE channelId IN (SELECT channelId FROM channels_fts WHERE channels_fts MATCH :match)")
+    suspend fun matchingCount(match: String): Int
+
+    @Query("SELECT * FROM channels WHERE channelId IN (SELECT channelId FROM channels_fts WHERE channels_fts MATCH :match) " +
+        "ORDER BY sortIndex, rowid LIMIT :limit OFFSET :offset")
+    suspend fun matchingWindow(match: String, offset: Int, limit: Int): List<ChannelEntity>
+
+    @Query("SELECT channelId FROM channels WHERE channelId IN (:ids) AND channelId IN " +
+        "(SELECT channelId FROM channels_fts WHERE channels_fts MATCH :match)")
+    suspend fun matchingLibraryIds(match: String, ids: List<String>): List<String>
+
     @Query("SELECT * FROM channels ORDER BY sortIndex ASC")
     fun observeAll(): Flow<List<ChannelEntity>>
 
@@ -112,6 +144,19 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE channelId IN (:ids)")
     suspend fun findByChannelIds(ids: List<String>): List<ChannelEntity>
 
+    @Query("SELECT channelId FROM channels WHERE channelId IN (:ids)")
+    suspend fun existingIds(ids: List<String>): List<String>
+
+    @Query("SELECT channelId, name, displayName FROM channels WHERE channelId IN (:ids)")
+    suspend fun namesByIds(ids: List<String>): List<ChannelNameRow>
+
+    @Query(
+        "SELECT playlistNumberKey, MIN(channelId) AS channelId FROM channels " +
+            "WHERE isPrimary = 1 AND channelNumber > 0 AND playlistNumberKey IN (:keys) " +
+            "GROUP BY playlistNumberKey HAVING COUNT(*) = 1",
+    )
+    suspend fun movedIds(keys: List<String>): List<PlaylistChannelId>
+
     @Query(
         """
         SELECT c.* FROM channels AS c
@@ -128,11 +173,8 @@ interface ChannelDao {
         "(channelId NOT LIKE 'm3u:%' AND channelId NOT LIKE 'addon:%' AND channelNumber = :number)) LIMIT 1")
     suspend fun findByNumber(number: Int): ChannelEntity?
 
-    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND substr(channelId,1,length(:prefix)) = :prefix AND epgChannelId = :id LIMIT 2")
-    suspend fun findPrimaryByEpg(prefix: String, id: String): List<ChannelEntity>
-
-    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND channelNumber > 0 AND substr(channelId,1,length(:prefix)) = :prefix AND (epgChannelId IS NULL OR epgChannelId = '') AND name = :name LIMIT 2")
-    suspend fun findPrimaryByName(prefix: String, name: String): List<ChannelEntity>
+    @Query("SELECT * FROM channels WHERE playlistNumberKey = :key AND isPrimary = 1 AND channelNumber > 0 LIMIT 2")
+    suspend fun findByPlaylistNumberKey(key: String): List<ChannelEntity>
 
     /**
      * 0-based position of [channelId] within its category's list (the same order

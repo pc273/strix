@@ -7,6 +7,7 @@ import dev.strix.core.model.ChannelClassifier
 import dev.strix.core.model.ChannelId
 import dev.strix.core.model.ChannelQuality
 import dev.strix.core.model.LiveChannelIdentity
+import dev.strix.core.model.PlaylistIdentity
 
 /**
  * Entity <-> domain mapping. Kept as a single, direct transformation (no intermediate
@@ -27,6 +28,7 @@ fun ChannelEntity.toDomain(): Channel =
         displayName = displayName,
         epgChannelId = epgChannelId,
         category = category,
+        playlistNumberKey = playlistNumberKey,
     )
 
 /**
@@ -42,6 +44,7 @@ fun Channel.toEntity(sortIndex: Int): ChannelEntity {
     val quality = ChannelQuality.parse(name)
     return ChannelEntity(
         channelId = id.value,
+        playlistNumberKey = playlistNumberKey ?: PlaylistIdentity.playlistNumberKey(id.value, epgChannelId, name),
         name = name,
         // Reuse the parsed quality so the name is only scanned once per import.
         displayName = LiveChannelIdentity.name(name),

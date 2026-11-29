@@ -2,6 +2,7 @@ package dev.strix.core.network.playlist
 
 import com.google.common.truth.Truth.assertThat
 import dev.strix.core.model.ChannelId
+import dev.strix.core.model.PlaylistIdentity
 import org.junit.Test
 
 class M3uParserTest {
@@ -31,7 +32,40 @@ class M3uParserTest {
     }
 
     @Test
-    fun `falls back to the url as id when tvg-id is absent`() {
+    fun `keeps saved identity separate from provider metadata and the complete title`() {
+        val playlist =
+            """
+            #EXTINF:-1 tvg-id="city" group-title="Local, Regional",City, East tvg-id="special" group-title="Other"
+            http://host/city
+            """.trimIndent()
+        val channel = parse(playlist).single()
+        val combined = parser.parse(playlist.lineSequence(), sourceIndex = 2).single()
+
+        assertThat(channel.name).isEqualTo("City, East tvg-id=\"special\" group-title=\"Other\"")
+        assertThat(channel.id).isEqualTo(ChannelId("special"))
+        assertThat(channel.epgChannelId).isEqualTo("city")
+        assertThat(channel.group).isEqualTo("Local, Regional")
+        val hash = PlaylistIdentity.digest(channel.streamUrl).take(24)
+        assertThat(combined.id).isEqualTo(ChannelId("m3u:2:special:$hash"))
+        assertThat(combined.playlistNumberKey).isEqualTo("m:2:e:special")
+        assertThat(combined.epgChannelId).isEqualTo("city")
+    }
+
+    @Test
+    fun `uses the provider name when the only comma is inside an attribute`() {
+        val channel =
+            parse(
+                """
+                #EXTINF:-1 tvg-name="Local, East"
+                http://host/local
+                """.trimIndent(),
+            ).single()
+
+        assertThat(channel.name).isEqualTo("Local, East")
+    }
+
+    @Test
+    fun `uses an opaque URL fingerprint when tvg-id is absent`() {
         val channels =
             parse(
                 """
@@ -39,7 +73,7 @@ class M3uParserTest {
                 http://host/cnn
                 """.trimIndent(),
             )
-        assertThat(channels.single().id).isEqualTo(ChannelId("http://host/cnn"))
+        assertThat(channels.single().id).isEqualTo(ChannelId(PlaylistIdentity.savedId("http://host/cnn")))
     }
 
     @Test

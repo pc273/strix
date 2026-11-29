@@ -47,6 +47,7 @@ android {
 dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(projects.core.model)
+    implementation(projects.core.data)
     implementation(projects.core.domain)
     implementation(projects.core.designsystem)
     implementation(projects.feature.channels)

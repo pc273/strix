@@ -6,6 +6,8 @@ import dev.strix.core.model.ChannelId
 import dev.strix.core.model.StreamSourceConfig
 import kotlinx.coroutines.flow.Flow
 
+data class CatalogueWindow(val channels: List<Channel>, val offset: Int, val total: Int)
+
 /**
  * Read/refresh contract for channels. Implemented by the data layer (Room + network);
  * the domain and presentation layers depend only on this interface.
@@ -20,11 +22,20 @@ interface ChannelRepository {
      */
     fun observeChannels(query: String? = null): Flow<List<Channel>>
 
+    /** Imported channels followed by saved addon channels that are absent from the search results. */
+    suspend fun catalogueWindow(query: String, offset: Int, limit: Int): CatalogueWindow
+
     /** Looks up a single channel by id, or `null` if unknown. */
     suspend fun channelById(id: ChannelId): Channel?
 
     /** Looks up existing channels keyed by the requested IDs, including migrated IDs. */
     suspend fun channelsByIds(ids: List<ChannelId>): Map<ChannelId, Channel>
+
+    /** Resolves saved IDs to current IDs without materializing channel rows. */
+    suspend fun resolvedChannelIds(ids: List<ChannelId>): Map<ChannelId, ChannelId>
+
+    /** Returns [Channel.label] for existing, already resolved catalogue IDs. */
+    suspend fun getChannelLabels(channelIds: List<ChannelId>): Map<ChannelId, String>
 
     /** Returns a bounded snapshot of results for a non-empty search. */
     suspend fun searchChannels(query: String, limit: Int): List<Channel>
@@ -49,6 +60,8 @@ interface ChannelRepository {
 
     /** All quality variants of the channel [id] belongs to, best quality first. */
     suspend fun variants(id: ChannelId): List<Channel>
+
+    suspend fun hasAlternate(id: ChannelId): Boolean = variants(id).any { it.id != id }
 
     /**
      * Refreshes the local store from [source] (streaming parse + batched write).

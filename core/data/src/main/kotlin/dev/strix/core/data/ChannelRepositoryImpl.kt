@@ -14,6 +14,7 @@ import dev.strix.core.database.StrixDatabase
 import dev.strix.core.database.dao.ChannelDao
 import dev.strix.core.database.mapper.toDomain
 import dev.strix.core.database.search.FtsQuery
+import dev.strix.core.domain.repository.CatalogueWindow
 import dev.strix.core.domain.repository.ChannelRepository
 import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelId
@@ -22,7 +23,6 @@ import dev.strix.core.model.epg.normalizeEpgId
 import dev.strix.core.model.isSeparatorChannel
 import dev.strix.core.network.catalog.IptvOrgCategories
 import dev.strix.core.network.addon.AddonClient
-import java.security.MessageDigest
 import dev.strix.core.network.playlist.M3uParser
 import dev.strix.core.network.resilience.retryWithBackoff
 import dev.strix.core.network.xtream.XtreamClient
@@ -81,6 +81,33 @@ class ChannelRepositoryImpl
             return rows.map { list -> list.map { preferences.numbered(it.toDomain()) } }
         }
 
+        override suspend fun catalogueWindow(query: String, offset: Int, limit: Int): CatalogueWindow =
+            withContext(dispatchers.io) {
+                require(limit in 1..200)
+                val match = FtsQuery.prefixMatch(query)
+                val library = preferences.library.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
+                database.withTransaction {
+                    val count = if (match == null) dao.count() else dao.matchingCount(match)
+                    val ids = library.map { it.id.value }
+                    val existing = when {
+                        ids.isEmpty() -> emptySet()
+                        match == null -> dao.existingIds(ids).toHashSet()
+                        else -> dao.matchingLibraryIds(match, ids).toHashSet()
+                    }
+                    val extra = library.filterNot { it.id.value in existing }
+                    val total = count + extra.size
+                    val start = offset.coerceIn(0, (total - 1).coerceAtLeast(0) / limit * limit)
+                    val rows = when {
+                        start >= count -> emptyList()
+                        match == null -> dao.catalogueWindow(start, limit)
+                        else -> dao.matchingWindow(match, start, limit)
+                    }
+                    val channels = rows.map { preferences.numbered(it.toDomain()) } +
+                        extra.drop((start - count).coerceAtLeast(0)).take(limit - rows.size)
+                    CatalogueWindow(channels, start, total)
+                }
+            }
+
         override suspend fun channelById(id: ChannelId): Channel? =
             withContext(dispatchers.io) {
                 (dao.findByChannelId(id.value)?.toDomain() ?: findMovedPlaylistChannel(id))?.let(preferences::numbered)
@@ -89,23 +116,63 @@ class ChannelRepositoryImpl
         override suspend fun channelsByIds(ids: List<ChannelId>): Map<ChannelId, Channel> =
             withContext(dispatchers.io) {
                 val found = HashMap<ChannelId, Channel>()
-                for (chunk in ids.distinct().chunked(400)) {
+                for (chunk in ids.distinct().chunked(CHANNEL_ID_BATCH_SIZE)) {
                     dao.findByChannelIds(chunk.map { it.value }).forEach { row ->
                         val channel = preferences.numbered(row.toDomain())
                         found[channel.id] = channel
                     }
-                    for (id in chunk) {
-                        if (id !in found) findMovedPlaylistChannel(id)?.let { found[id] = preferences.numbered(it) }
+                    val moved = movedIds(chunk.filterNot(found::containsKey))
+                    if (moved.isNotEmpty()) {
+                        val rows =
+                            dao
+                                .findByChannelIds(moved.values.map { it.value }.distinct())
+                                .associate { it.channelId to preferences.numbered(it.toDomain()) }
+                        moved.forEach { (old, current) -> rows[current.value]?.let { found[old] = it } }
                     }
                 }
                 found
             }
 
-        private suspend fun findMovedPlaylistChannel(id: ChannelId): Channel? {
+        override suspend fun resolvedChannelIds(ids: List<ChannelId>): Map<ChannelId, ChannelId> =
+            withContext(dispatchers.io) {
+                buildMap {
+                    for (chunk in ids.distinct().chunked(CHANNEL_ID_BATCH_SIZE)) {
+                        dao.existingIds(chunk.map { it.value }).map(::ChannelId).forEach { put(it, it) }
+                        putAll(movedIds(chunk.filterNot(::containsKey)))
+                    }
+                }
+            }
+
+        override suspend fun getChannelLabels(channelIds: List<ChannelId>): Map<ChannelId, String> =
+            withContext(dispatchers.io) {
+                buildMap {
+                    for (chunk in channelIds.distinct().chunked(CHANNEL_ID_BATCH_SIZE)) {
+                        for (row in dao.namesByIds(chunk.map { it.value })) {
+                            put(ChannelId(row.channelId), row.displayName.ifBlank { row.name })
+                        }
+                    }
+                }
+            }
+
+        private fun playlistGuideKey(id: ChannelId): String? {
             if (!id.value.startsWith("m3u:") || !id.value.substringAfterLast(':').matches(PLAYLIST_ID_HASH)) return null
             val parts = id.value.substringBeforeLast(':').split(':', limit = 3)
-            if (parts.size != 3 || parts[2].contains("://")) return null
-            return dao.findPrimaryByEpg("m3u:${parts[1]}:", parts[2]).singleOrNull()?.toDomain()
+            if (parts.size != 3 || parts[1].toIntOrNull() !in 0..3) return null
+            return "m:${parts[1]}:e:${parts[2]}"
+        }
+
+        private suspend fun movedIds(ids: List<ChannelId>): Map<ChannelId, ChannelId> {
+            val keys = ids.mapNotNull { id -> playlistGuideKey(id)?.let { id to it } }
+            if (keys.isEmpty()) return emptyMap()
+            val matches = dao.movedIds(keys.map { it.second }.distinct()).associateBy { it.playlistNumberKey }
+            return buildMap {
+                for ((old, key) in keys) matches[key]?.let { put(old, ChannelId(it.channelId)) }
+            }
+        }
+
+        private suspend fun findMovedPlaylistChannel(id: ChannelId): Channel? {
+            val key = playlistGuideKey(id) ?: return null
+            return dao.findByPlaylistNumberKey(key).singleOrNull()?.toDomain()
         }
 
         override suspend fun searchChannels(query: String, limit: Int): List<Channel> = withContext(dispatchers.io) {
@@ -121,12 +188,7 @@ class ChannelRepositoryImpl
                         val id = key.removePrefix("i:")
                         preferences.library.firstOrNull { it.id.value == id } ?: dao.findByChannelId(id)?.toDomain()
                     } else {
-                        val parts = key.split(':', limit = 4)
-                        if (parts.size != 4) null else {
-                            val prefix = "m3u:${parts[1]}:"
-                            val candidates = if (parts[2] == "e") dao.findPrimaryByEpg(prefix, parts[3]) else dao.findPrimaryByName(prefix, parts[3])
-                            candidates.singleOrNull()?.toDomain()
-                        }
+                        dao.findByPlaylistNumberKey(key).singleOrNull()?.toDomain()
                     }
                     found?.let(preferences::numbered)
                 } else dao.findByNumber(number)?.toDomain()?.let(preferences::numbered)?.takeIf { it.remoteNumber == number }
@@ -143,6 +205,8 @@ class ChannelRepositoryImpl
             withContext(dispatchers.io) {
                 dao.findPrevious(id.value)?.toDomain()?.let(preferences::numbered)
             }
+
+        override suspend fun hasAlternate(id: ChannelId): Boolean = withContext(dispatchers.io) { dao.hasAlternate(id.value) }
 
         override suspend fun variants(id: ChannelId): List<Channel> =
             withContext(dispatchers.io) {
@@ -213,17 +277,14 @@ class ChannelRepositoryImpl
                             if (!response.isSuccessful) throw IOException("Playlist HTTP ${response.code}")
                             val body = response.body ?: throw IOException("Empty playlist")
                             body.charStream().buffered().useLines { lines ->
-                                val channels = parser.parse(lines)
-                                    .filterNot { isSeparatorChannel(it.name, it.streamUrl) }
-                                    .map { channel ->
-                                        // EPG identity stays intact; unique row ID preserves URL variants.
-                                        val hash = MessageDigest.getInstance("SHA-256")
-                                            .digest(channel.streamUrl.toByteArray()).take(12)
-                                            .joinToString("") { "%02x".format(it.toInt() and 255) }
-                                        channel.copy(id = ChannelId("m3u:$sourceIndex:${channel.id.value}:$hash"))
-                                            .categorized()
-                                    }
-                                count += importer.import(channels, startIndex = count) { batch, fts -> dao.insertBatch(batch, fts) }
+                                val channels =
+                                    parser
+                                        .parse(lines, sourceIndex)
+                                        .filterNot { isSeparatorChannel(it.name, it.streamUrl) }
+                                        .map { it.categorized() }
+                                val added = importer.import(channels, startIndex = count) { batch, fts -> dao.insertBatch(batch, fts) }
+                                if (added == 0) throw IOException("Playlist contains no playable channels")
+                                count += added
                             }
                         }
                     }
@@ -245,9 +306,7 @@ class ChannelRepositoryImpl
             urls.map { url ->
                 async {
                     requests.withPermit {
-                        try { addonClient.channels(url) }
-                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (_: Exception) { emptyList() }
+                        addonClient.channels(url)
                     }
                 }
             }.awaitAll().flatten()
@@ -317,6 +376,7 @@ class ChannelRepositoryImpl
             }
 
         private companion object {
+            const val CHANNEL_ID_BATCH_SIZE = 400
             const val PAGE_SIZE = 40
             const val MAX_FETCH_ATTEMPTS = 3
             val PLAYLIST_ID_HASH = Regex("[0-9a-f]{24}")

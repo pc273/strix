@@ -26,6 +26,7 @@ import androidx.room.PrimaryKey
         Index(value = ["epgBaseKey"]),
         Index(value = ["category"]),
         Index(value = ["channelNumber"]),
+        Index(value = ["playlistNumberKey"]),
     ],
 )
 data class ChannelEntity(
@@ -63,4 +64,5 @@ data class ChannelEntity(
     val epgBaseKey: String,
     /** Canonical category label (see ChannelClassifier) for the browse rail. */
     val category: String,
+    val playlistNumberKey: String? = null,
 )
