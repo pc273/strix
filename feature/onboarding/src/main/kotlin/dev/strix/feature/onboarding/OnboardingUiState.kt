@@ -5,7 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 
 /** Phases of the onboarding flow. */
-enum class OnboardingPhase { Choose, EnterLinks, Starting, WaitingForPhone, Importing, Done, Error }
+enum class OnboardingPhase { Choose, EnterLinks, EnterXtream, Starting, WaitingForPhone, Importing, Done, Error }
 
 /**
  * Immutable MVI state for the onboarding screen.

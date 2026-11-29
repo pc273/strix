@@ -6,11 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import dev.strix.core.common.result.StrixResult
 import dev.strix.core.data.sync.ConfigSync
-import dev.strix.core.domain.epg.EpgRepository
-import dev.strix.core.domain.onboarding.CredentialReceiver
-import dev.strix.core.domain.repository.ChannelRepository
+import dev.strix.core.data.TvPreferences
+import dev.strix.core.data.SourceInstaller
 import dev.strix.core.model.StreamSourceConfig
 import dev.strix.feature.onboarding.net.LocalAddressFinder
 import dev.strix.feature.onboarding.qr.QrGenerator
@@ -39,9 +37,8 @@ class OnboardingViewModel
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-        private val credentialReceiver: CredentialReceiver,
-        private val channelRepository: ChannelRepository,
-        private val epgRepository: EpgRepository,
+        private val sourceInstaller: SourceInstaller,
+        private val preferences: TvPreferences,
     ) : ViewModel() {
         private val session = OnboardingSession()
         private var server: OnboardingServer? = null
@@ -108,6 +105,19 @@ class OnboardingViewModel
             mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.EnterLinks)
         }
 
+        fun enterXtream() {
+            mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.EnterXtream)
+        }
+
+        fun submitXtream(host: String, username: String, password: String) {
+            if (mutableUiState.value.phase != OnboardingPhase.EnterXtream) return
+            val source = runCatching {
+                ConfigSync.parseSource(JSONObject().put("type", "xtream").put("host", host.trim())
+                    .put("username", username).put("password", password))
+            }.getOrElse { fail(R.string.onboarding_invalid_login, OnboardingPhase.EnterXtream); return }
+            onCredentials(source, direct = true)
+        }
+
         fun submitLinks(playlists: String, addons: String) {
             if (mutableUiState.value.phase != OnboardingPhase.EnterLinks) return
             fun urls(text: String) = JSONArray(text.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList())
@@ -122,33 +132,17 @@ class OnboardingViewModel
 
         private fun onCredentials(source: StreamSourceConfig, direct: Boolean) {
             viewModelScope.launch {
-                val failurePhase = if (direct) OnboardingPhase.EnterLinks else OnboardingPhase.Error
-                val expected = if (direct) OnboardingPhase.EnterLinks else OnboardingPhase.WaitingForPhone
+                val entry = if (source is StreamSourceConfig.Xtream) OnboardingPhase.EnterXtream else OnboardingPhase.EnterLinks
+                val failurePhase = if (direct) entry else OnboardingPhase.Error
+                val expected = if (direct) entry else OnboardingPhase.WaitingForPhone
                 if (mutableUiState.value.phase != expected) return@launch
                 mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.Importing)
-                when (val refreshed = channelRepository.refreshFrom(source)) {
-                    is StrixResult.Failure -> fail(R.string.onboarding_error_load, failurePhase)
-                    is StrixResult.Success -> {
-                        when (credentialReceiver.receive(source)) {
-                            is StrixResult.Failure -> {
-                                stop()
-                                fail(R.string.onboarding_error_save, failurePhase)
-                                return@launch
-                            }
-                            is StrixResult.Success -> Unit
-                        }
-                        mutableUiState.value =
-                            OnboardingUiState(
-                                phase = OnboardingPhase.Done,
-                                importedCount = refreshed.value,
-                            )
-                        // Ingest the EPG guide in the background, deferred so it doesn't
-                        // compete with the first browse right after import.
-                        viewModelScope.launch {
-                            delay(EPG_INGEST_DELAY_MS)
-                            epgRepository.refresh()
-                        }
-                    }
+                try {
+                    val count = sourceInstaller.install(source)
+                    preferences.requestGuideRefresh()
+                    mutableUiState.value = OnboardingUiState(phase = OnboardingPhase.Done, importedCount = count)
+                } catch (failure: SourceInstaller.Failure) {
+                    fail(if (failure.savingCredentials) R.string.onboarding_error_save else R.string.onboarding_error_load, failurePhase)
                 }
                 stop()
             }
@@ -175,6 +169,5 @@ class OnboardingViewModel
         private companion object {
             const val ASSET_FORM = "onboarding.html"
             const val PAIRING_TTL_MS = 5 * 60_000L
-            const val EPG_INGEST_DELAY_MS = 8_000L
         }
     }

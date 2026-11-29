@@ -39,11 +39,10 @@
 <body>
   <div class="card">
     <h1>Connect Strix</h1>
-    <p class="sub">Enter your IPTV details. They go straight to your TV on your local network.</p>
+    <p class="sub">Use public links you would share with anyone. This form sends them over unencrypted Wi-Fi. Enter private provider links and Xtream logins on your TV or use encrypted sync in Strix Live Mobile.</p>
 
     <div class="tabs">
       <div class="tab active" data-mode="m3u" id="tab-m3u">M3U playlist</div>
-      <div class="tab" data-mode="xtream" id="tab-xtream">Xtream Codes</div>
       <div class="tab" data-mode="combined" id="tab-combined">Nuvio Addons + M3U</div>
     </div>
 
@@ -52,16 +51,7 @@
 
       <div id="fields-m3u">
         <label for="url">Playlist URL</label>
-        <input type="url" name="url" id="url" placeholder="http://provider/playlist.m3u" inputmode="url" />
-      </div>
-
-      <div id="fields-xtream" class="hidden">
-        <label for="host">Host</label>
-        <input type="text" name="host" id="host" placeholder="http://provider:port" />
-        <label for="username">Username</label>
-        <input type="text" name="username" id="username" autocomplete="username" />
-        <label for="password">Password</label>
-        <input type="password" name="password" id="password" autocomplete="current-password" />
+        <input type="url" id="url" placeholder="http://provider/playlist.m3u" inputmode="url" />
       </div>
 
       <div id="fields-combined" class="hidden">
@@ -74,7 +64,8 @@
         <label for="lowRam">Low RAM mode</label>
         <select id="lowRam"><option value="true" selected>On (recommended for TV boxes)</option><option value="false">Off</option></select>
       </div>
-      <button type="submit" id="submit">Connect</button>
+      <label><input style="width:auto" type="checkbox" id="publicLinks" required /> These links are public, including every part of their paths.</label>
+      <button type="submit" id="submit" disabled>Connect</button>
       <div class="status" id="status"></div>
     </form>
   </div>
@@ -87,16 +78,23 @@
       mode = next;
       document.getElementById('type').value = next;
       document.getElementById('tab-m3u').classList.toggle('active', next === 'm3u');
-      document.getElementById('tab-xtream').classList.toggle('active', next === 'xtream');
       document.getElementById('fields-m3u').classList.toggle('hidden', next !== 'm3u');
-      document.getElementById('fields-xtream').classList.toggle('hidden', next !== 'xtream');
       document.getElementById('tab-combined').classList.toggle('active', next === 'combined');
       document.getElementById('fields-combined').classList.toggle('hidden', next !== 'combined');
     }
     document.getElementById('tab-m3u').onclick = function () { setMode('m3u'); };
-    document.getElementById('tab-xtream').onclick = function () { setMode('xtream'); };
     document.getElementById('tab-combined').onclick = function () { setMode('combined'); };
 
+    function publicLink(value) {
+      try {
+        var url = new URL(value);
+        return /^https?:$/i.test(url.protocol) && Boolean(url.hostname) &&
+          !/[?#\s\\]/.test(value) && !url.username && !url.password &&
+          !/(?:^|\/)(?:live|movie|series)\/[^/]+\/[^/]+\//i.test(decodeURIComponent(url.pathname));
+      } catch (_) { return false; }
+    }
+
+    document.getElementById('submit').disabled = false;
     document.getElementById('form').addEventListener('submit', function (e) {
       e.preventDefault();
       var status = document.getElementById('status');
@@ -112,11 +110,16 @@
         data.set('url', document.getElementById('url').value.trim());
       } else if (mode === 'combined') {
         ['playlists', 'addons', 'buffer', 'lowRam'].forEach(function (key) { data.set(key, document.getElementById(key).value.trim()); });
-      } else {
-        data.set('host', document.getElementById('host').value.trim());
-        data.set('username', document.getElementById('username').value.trim());
-        data.set('password', document.getElementById('password').value);
       }
+      var links = mode === 'm3u' ? [data.get('url')] :
+        (data.get('playlists') + '\n' + data.get('addons')).split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!document.getElementById('publicLinks').checked || !links.length || !links.every(publicLink)) {
+        status.className = 'status err';
+        status.textContent = 'Use a public HTTP or HTTPS link without login details, query parameters or a fragment. Enter provider links on the TV or use encrypted phone sync.';
+        btn.disabled = false;
+        return;
+      }
+      data.set('publicLinks', '1');
 
       fetch('/', { method: 'POST', body: data })
         .then(function (r) { return r.text().then(function (t) { return { ok: r.ok, text: t }; }); })

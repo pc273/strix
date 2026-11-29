@@ -56,11 +56,15 @@ fun OnboardingScreen(
 
     var playlists by remember { mutableStateOf("") }
     var addons by remember { mutableStateOf("") }
+    var host by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     DisposableEffect(Unit) { onDispose { viewModel.stop() } }
     LaunchedEffect(state.phase) {
         if (state.phase == OnboardingPhase.Done) onDone()
+        if (state.phase == OnboardingPhase.Choose) password = ""
     }
-    val canReturnToChoices = state.phase in setOf(OnboardingPhase.EnterLinks, OnboardingPhase.Starting, OnboardingPhase.WaitingForPhone, OnboardingPhase.Error)
+    val canReturnToChoices = state.phase in setOf(OnboardingPhase.EnterLinks, OnboardingPhase.EnterXtream, OnboardingPhase.Starting, OnboardingPhase.WaitingForPhone, OnboardingPhase.Error)
     BackHandler(enabled = canReturnToChoices, onBack = viewModel::chooseSetup)
 
     Column(
@@ -80,6 +84,8 @@ fun OnboardingScreen(
                     }
                     if (onSync != null) Button(onClick = onSync) { Text(stringResource(R.string.onboarding_mobile_sync)) }
                     Button(onClick = viewModel::start) { Text(stringResource(R.string.onboarding_browser_setup)) }
+                    Button(onClick = viewModel::enterXtream) { Text(stringResource(R.string.onboarding_xtream)) }
+                    Text(stringResource(R.string.onboarding_browser_transport), color = StrixPalette.Muted)
                 }
             }
 
@@ -105,6 +111,36 @@ fun OnboardingScreen(
                         Button(onClick = { viewModel.submitLinks(playlists, addons) }, enabled = canImport, modifier = Modifier.focusRequester(importFocus)) {
                             Text(stringResource(R.string.onboarding_connect))
                         }
+                        Button(onClick = viewModel::chooseSetup, modifier = Modifier.focusRequester(backFocus)) { Text(stringResource(R.string.onboarding_choose_setup)) }
+                    }
+                }
+            }
+
+            OnboardingPhase.EnterXtream -> {
+                val first = remember { FocusRequester() }
+                val importFocus = remember { FocusRequester() }
+                val backFocus = remember { FocusRequester() }
+                val canImport = host.isNotBlank() && username.isNotBlank() && password.isNotBlank()
+                LaunchedEffect(Unit) { first.requestFocus() }
+                Column(
+                    modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.onboarding_xtream), color = StrixPalette.OnBackground, fontSize = 26.sp)
+                    SourceLinkField(stringResource(R.string.onboarding_host), host, { host = it }, Modifier.focusRequester(first), maxLines = 1)
+                    SourceLinkField(stringResource(R.string.onboarding_username), username, { username = it }, maxLines = 1)
+                    SourceLinkField(
+                        stringResource(R.string.onboarding_password), password, { password = it },
+                        Modifier.focusProperties { down = if (canImport) importFocus else backFocus },
+                        maxLines = 1, secret = true,
+                    )
+                    state.messageRes?.let { Text(stringResource(it), color = StrixPalette.Error) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = { viewModel.submitXtream(host, username, password) },
+                            enabled = canImport,
+                            modifier = Modifier.focusRequester(importFocus),
+                        ) { Text(stringResource(R.string.onboarding_connect)) }
                         Button(onClick = viewModel::chooseSetup, modifier = Modifier.focusRequester(backFocus)) { Text(stringResource(R.string.onboarding_choose_setup)) }
                     }
                 }
@@ -183,7 +219,10 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun SourceLinkField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun SourceLinkField(
+    label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
+    maxLines: Int = 2, secret: Boolean = false,
+) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,7 +234,8 @@ private fun SourceLinkField(label: String, value: String, onChange: (String) -> 
                 .background(StrixPalette.BackgroundElevated, shape)
                 .border(if (focused) 2.dp else 1.dp, if (focused) StrixPalette.Primary else StrixPalette.Muted, shape)
                 .padding(12.dp),
-            maxLines = 2,
+            maxLines = maxLines,
+            password = secret,
         )
     }
 }

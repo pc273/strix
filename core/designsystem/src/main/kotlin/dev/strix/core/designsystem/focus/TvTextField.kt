@@ -22,6 +22,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.sp
 import dev.strix.core.designsystem.theme.StrixPalette
@@ -33,6 +36,7 @@ fun TvTextField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
+    password: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) {
     var editing by remember { mutableStateOf(false) }
@@ -65,7 +69,12 @@ fun TvTextField(
         maxLines = maxLines,
         textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = 16.sp),
         cursorBrush = SolidColor(StrixPalette.OnBackground),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = if (onDone == null) ImeAction.Default else ImeAction.Done),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            autoCorrectEnabled = false,
+            keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+            imeAction = if (onDone == null) ImeAction.Default else ImeAction.Done,
+        ),
         keyboardActions = KeyboardActions(onDone = {
             editing = false
             keyboard?.hide()

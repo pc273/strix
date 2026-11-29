@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -27,14 +28,15 @@ import javax.inject.Inject
 @HiltViewModel
 class SyncViewModel @Inject constructor(private val sync: ConfigSync) : ViewModel() {
     var link by mutableStateOf(""); private set
-    var message by mutableStateOf("Starting pairing…"); private set
+    var message by mutableStateOf(R.string.sync_starting); private set
+    var failureDetail by mutableStateOf(""); private set
     var applied by mutableStateOf(false); private set
     var importing by mutableStateOf(false); private set
     private var server: NanoHTTPD? = null
     private var expiry: Job? = null
     fun start() {
         if (server != null) return
-        val ip = LocalAddressFinder.siteLocalIpv4() ?: run { message = "Connect TV to Wi-Fi or Ethernet"; return }
+        val ip = LocalAddressFinder.siteLocalIpv4() ?: run { message = R.string.sync_network; return }
         val key = SyncCrypto.newKey(); val used = AtomicBoolean(false)
         val expires = android.os.SystemClock.elapsedRealtime() + 5 * 60_000
         val s = object : NanoHTTPD(ip, 0) {
@@ -51,23 +53,37 @@ class SyncViewModel @Inject constructor(private val sync: ConfigSync) : ViewMode
                     val plain = SyncCrypto.open(key, "request-$op", body)
                     if (android.os.SystemClock.elapsedRealtime() > expires || !used.compareAndSet(false, true)) return reject(Response.Status.FORBIDDEN)
                     claimed = true
-                    viewModelScope.launch { importing = true; link = ""; message = "Synchronizing…" }
+                    viewModelScope.launch { importing = true; link = ""; message = R.string.sync_working }
                     val result = runBlocking(Dispatchers.IO) {
                         if (op == "push") { sync.apply(JSONObject(plain.toString(Charsets.UTF_8))); "OK".toByteArray() }
                         else { require(plain.toString(Charsets.UTF_8) == "PULL"); sync.snapshot().toString().toByteArray(Charsets.UTF_8) }
                     }
                     val encrypted = SyncCrypto.seal(key, "response-$op", result)
-                    viewModelScope.launch { importing = false; applied = op == "push"; link = ""; message = if (applied) "Settings received. Apply and return to TV." else "Settings sent to phone." }
+                    viewModelScope.launch { importing = false; applied = op == "push"; link = ""; message = if (applied) R.string.sync_applied else R.string.sync_sent }
                     newFixedLengthResponse(Response.Status.OK, "application/octet-stream", encrypted.inputStream(), encrypted.size.toLong()).apply { addHeader("Cache-Control", "no-store"); addHeader("Connection", "close") }
                 } catch (e: Exception) {
-                    if (claimed) viewModelScope.launch { importing = false; link = ""; message = SyncFailure.describe(e) + " Open a fresh pairing QR." }
+                    if (claimed) viewModelScope.launch { importing = false; link = ""; message = failureMessage(e); failureDetail = if (e is SyncFailure) e.explanation else e.javaClass.simpleName }
                     reject(Response.Status.BAD_REQUEST)
                 }
             }
         }
-        try { s.start(); server = s; link = "http://$ip:${s.listeningPort}/#${SyncCrypto.hex(key)}"; message = "Open Sync TV in Strix Live Mobile and scan this QR. Expires in 5 minutes." }
-        catch (_: Exception) { s.stop(); message = "Could not start pairing"; return }
-        expiry = viewModelScope.launch { delay(5 * 60_000); if (!used.get()) { stop(); link = ""; if (!used.get()) message = "Pairing expired. Go back and retry." } }
+        try { s.start(); server = s; link = "http://$ip:${s.listeningPort}/#${SyncCrypto.hex(key)}"; message = R.string.sync_instructions }
+        catch (_: Exception) { s.stop(); message = R.string.sync_start_failed; return }
+        expiry = viewModelScope.launch { delay(5 * 60_000); if (!used.get()) { stop(); link = ""; if (!used.get()) message = R.string.sync_expired } }
+    }
+    private fun failureMessage(e: Exception): Int = when (e) {
+        is SyncFailure -> when (e.reason) {
+            SyncFailure.Reason.SaveCredentials -> R.string.sync_save_failed
+            SyncFailure.Reason.Import -> R.string.sync_import_failed
+            SyncFailure.Reason.Other -> R.string.sync_failed_detail
+        }
+        is java.net.SocketTimeoutException -> R.string.sync_timeout
+        is java.net.ConnectException, is java.net.NoRouteToHostException -> R.string.sync_unreachable
+        is javax.crypto.AEADBadTagException -> R.string.sync_invalid_encryption
+        is org.json.JSONException -> R.string.sync_invalid_format
+        is java.io.IOException -> R.string.sync_io_failed
+        is IllegalArgumentException -> R.string.sync_validation_failed
+        else -> R.string.sync_failed_detail
     }
     fun retry() { if (!importing) { stop(); applied = false; link = ""; start() } }
     fun stop() { expiry?.cancel(); expiry = null; server?.stop(); server = null }
@@ -81,12 +97,12 @@ fun SyncScreen(onBack: () -> Unit, onApplied: () -> Unit, vm: SyncViewModel = hi
     val leave = { if (!vm.importing) { if (vm.applied) onApplied() else onBack() } }
     BackHandler { leave() }
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-        Text(vm.message)
+        Text(stringResource(vm.message, vm.failureDetail))
         if (vm.link.isNotEmpty()) {
             val qr = remember(vm.link) { QrGenerator.encode(vm.link) }
-            Image(qr, "Private pairing QR", Modifier.size(220.dp))
+            Image(qr, stringResource(R.string.sync_qr_cd), Modifier.size(220.dp))
         }
-        if (!vm.importing && !vm.applied && vm.link.isEmpty()) Button(onClick = { vm.retry() }) { Text("New pairing QR") }
-        Button(onClick = leave, enabled = !vm.importing) { Text(if (vm.applied) "Apply and return" else "Back") }
+        if (!vm.importing && !vm.applied && vm.link.isEmpty()) Button(onClick = { vm.retry() }) { Text(stringResource(R.string.sync_new_qr)) }
+        Button(onClick = leave, enabled = !vm.importing) { Text(stringResource(if (vm.applied) R.string.sync_return_tv else R.string.sync_back)) }
     }
 }

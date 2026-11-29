@@ -29,4 +29,31 @@
         <item quantity="one">%1$d channel imported.</item>
         <item quantity="other">%1$d channels imported.</item>
     </plurals>
+    <string name="onboarding_browser_transport">Browser setup uses unencrypted HTTP. For passwords or private links, enter them on the TV or use encrypted phone sync.</string>
+    <string name="onboarding_xtream">Enter Xtream login</string>
+    <string name="onboarding_host">Provider URL</string>
+    <string name="onboarding_username">Username</string>
+    <string name="onboarding_password">Password</string>
+    <string name="onboarding_invalid_login">Check the provider URL, username and password.</string>
+    <string name="sync_starting">Starting pairing…</string>
+    <string name="sync_network">Connect TV to Wi-Fi or Ethernet</string>
+    <string name="sync_working">Synchronizing…</string>
+    <string name="sync_applied">Settings applied to this TV.</string>
+    <string name="sync_sent">Settings sent to phone.</string>
+    <string name="sync_instructions">Open Sync TV in Strix Live Mobile and scan this QR. Expires in 5 minutes.</string>
+    <string name="sync_start_failed">Could not start pairing</string>
+    <string name="sync_expired">Pairing expired. Go back and retry.</string>
+    <string name="sync_qr_cd">Private pairing QR</string>
+    <string name="sync_new_qr">New pairing QR</string>
+    <string name="sync_return_tv">Return to TV</string>
+    <string name="sync_back">Back</string>
+    <string name="sync_save_failed">Could not save source configuration. Open a fresh pairing QR.</string>
+    <string name="sync_import_failed">Playlist import failed. Check source availability and retry with a fresh pairing QR.</string>
+    <string name="sync_timeout">Sync timed out. Check the TV and retry with a fresh pairing QR.</string>
+    <string name="sync_unreachable">TV unreachable. Check the local network and use a fresh pairing QR.</string>
+    <string name="sync_invalid_encryption">Incorrect backup password, pairing key or damaged encrypted data. Open a fresh pairing QR.</string>
+    <string name="sync_invalid_format">Invalid configuration format. Open a fresh pairing QR.</string>
+    <string name="sync_io_failed">Unable to read/write data or connect. Check storage or local network and open a fresh pairing QR.</string>
+    <string name="sync_validation_failed">Configuration validation failed. Check the backup or pairing link and open a fresh pairing QR.</string>
+    <string name="sync_failed_detail">Operation failed (%1$s). Open a fresh pairing QR and retry.</string>
 </resources>

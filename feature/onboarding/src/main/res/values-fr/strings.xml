@@ -29,4 +29,31 @@
         <item quantity="one">%1$d chaîne importée.</item>
         <item quantity="other">%1$d chaînes importées.</item>
     </plurals>
+    <string name="onboarding_browser_transport">La configuration par navigateur utilise HTTP sans chiffrement. Pour les mots de passe ou les liens privés, utilisez la saisie sur le téléviseur ou la synchronisation chiffrée avec le téléphone.</string>
+    <string name="onboarding_xtream">Saisir les identifiants Xtream</string>
+    <string name="onboarding_host">Adresse du fournisseur</string>
+    <string name="onboarding_username">Nom d’utilisateur</string>
+    <string name="onboarding_password">Mot de passe</string>
+    <string name="onboarding_invalid_login">Vérifiez l’adresse du fournisseur, le nom d’utilisateur et le mot de passe.</string>
+    <string name="sync_starting">Démarrage de l’appairage…</string>
+    <string name="sync_network">Connecte la TV au Wi-Fi ou à Ethernet</string>
+    <string name="sync_working">Synchronisation…</string>
+    <string name="sync_applied">Paramètres appliqués à cette TV.</string>
+    <string name="sync_sent">Paramètres envoyés au téléphone.</string>
+    <string name="sync_instructions">Ouvre la synchronisation TV dans Strix Live Mobile et scanne ce QR code. Il expire dans 5 minutes.</string>
+    <string name="sync_start_failed">Impossible de démarrer l’appairage</string>
+    <string name="sync_expired">L’appairage a expiré. Reviens en arrière et réessaie.</string>
+    <string name="sync_qr_cd">QR code d’appairage privé</string>
+    <string name="sync_new_qr">Nouveau QR code d’appairage</string>
+    <string name="sync_return_tv">Revenir à la TV</string>
+    <string name="sync_back">Retour</string>
+    <string name="sync_save_failed">Impossible d’enregistrer la configuration des sources. Ouvre un nouveau QR code d’appairage.</string>
+    <string name="sync_import_failed">Échec de l’importation des listes. Vérifie la disponibilité des sources et réessaie avec un nouveau QR code d’appairage.</string>
+    <string name="sync_timeout">La synchronisation a expiré. Vérifie la TV et réessaie avec un nouveau QR code d’appairage.</string>
+    <string name="sync_unreachable">TV inaccessible. Vérifie le réseau local et utilise un nouveau QR code d’appairage.</string>
+    <string name="sync_invalid_encryption">Mot de passe de sauvegarde ou clé d’appairage incorrects, ou données chiffrées endommagées. Ouvre un nouveau QR code d’appairage.</string>
+    <string name="sync_invalid_format">Format de configuration invalide. Ouvre un nouveau QR code d’appairage.</string>
+    <string name="sync_io_failed">Impossible de lire ou d’écrire les données ou de se connecter. Vérifie le stockage ou le réseau local et ouvre un nouveau QR code d’appairage.</string>
+    <string name="sync_validation_failed">Échec de la validation de la configuration. Vérifie la sauvegarde ou le lien d’appairage et ouvre un nouveau QR code d’appairage.</string>
+    <string name="sync_failed_detail">Échec de l’opération (%1$s). Ouvre un nouveau QR code d’appairage et réessaie.</string>
 </resources>

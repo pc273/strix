@@ -7,7 +7,7 @@ import fi.iki.elonen.NanoHTTPD
 /**
  * Tiny HTTP server, alive only during onboarding.
  *
- * - GET `/?t=<token>` serves the credential form if the token is currently valid.
+ * - GET `/?t=<token>` serves the public-link form if the token is currently valid.
  * - POST burns the single-use token and forwards the submitted source.
  *
  * Bound to the site-local interface on an ephemeral port (pass `port = 0`); read
@@ -56,9 +56,12 @@ class OnboardingServer(
             return text(Response.Status.FORBIDDEN, "Invalid, expired, or already-used pairing link.")
         }
 
+        if (params["publicLinks"] != "1" || listOf("host", "username", "password").any(params::containsKey)) {
+            return text(Response.Status.BAD_REQUEST, "Use direct TV setup or encrypted sync for private sources.")
+        }
         val source =
             parseSource(params)
-                ?: return text(Response.Status.BAD_REQUEST, "Missing or invalid credentials.")
+                ?: return text(Response.Status.BAD_REQUEST, "Expected public source links. Use direct TV setup for private links.")
 
         if (!pairing.consume(token)) return text(Response.Status.FORBIDDEN, "Pairing link is no longer valid.")
         onCredentials(source)
@@ -67,7 +70,7 @@ class OnboardingServer(
 
     private fun parseSource(params: Map<String, String>): StreamSourceConfig? =
         when (params["type"]) {
-            "m3u" -> params["url"]?.takeIf(::validUrl)?.let(StreamSourceConfig::M3u)
+            "m3u" -> params["url"]?.takeIf(::publicSetupUrl)?.let(StreamSourceConfig::M3u)
             "combined" -> {
                 val playlists = urls(params["playlists"], 4)
                 val addons = urls(params["addons"], 8)
@@ -79,29 +82,14 @@ class OnboardingServer(
                     params["lowRam"] != "false",
                 )
             }
-            "xtream" -> {
-                val host = params["host"]?.takeIf { it.isNotBlank() }
-                val user = params["username"]?.takeIf { it.isNotBlank() }
-                val pass = params["password"]?.takeIf { it.isNotBlank() }
-                if (host != null && validUrl(host) && user != null && user.length <= 1024 && pass != null && pass.length <= 1024) {
-                    StreamSourceConfig.Xtream(host, user, pass)
-                } else {
-                    null
-                }
-            }
             else -> null
         }
 
     private fun urls(raw: String?, limit: Int): List<String>? {
         val values = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (values.size > limit || values.any { !validUrl(it) }) return null
+        if (values.size > limit || values.any { !publicSetupUrl(it) }) return null
         return values
     }
-
-    private fun validUrl(value: String): Boolean = runCatching {
-        val uri = java.net.URI(value)
-        value.length <= 8192 && value.none { it.isWhitespace() } && uri.scheme in listOf("http", "https") && uri.host != null
-    }.getOrDefault(false)
 
     private fun secureResponse(response: Response): Response = response.apply {
         addHeader("Cache-Control", "no-store")

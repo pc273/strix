@@ -240,9 +240,9 @@ jobs:
               else: good=lambda p:p[2]>110 and p[2]>p[0]+55 and p[2]>p[1]+55
               return sum(good(p) for p in pixels)/len(pixels)>.70
 
-          def verify_video(n,since,seconds=35,kind='live',require_new=True):
+          def verify_video(n,since,seconds=35,kind='live',require_new=True,startup=False):
               # Require fresh correct channel segment requests AND the expected full-screen test colour.
-              end=time.monotonic()+seconds; prefix=f'/{kind}/{n}/'; first=None; previous=None
+              end=time.monotonic()+seconds; prefix=f'/{kind}/{n}/'; first=None; previous=None; changes=0
               while time.monotonic()<end:
                   if request_seen(prefix,since if require_new else 0,segment=True):
                       img=screenshot(); now=time.monotonic()
@@ -250,9 +250,14 @@ jobs:
                           # Require a second different image with the same colour, rejecting frozen/stale frames.
                           small=img.resize((160,90)); sample=small.crop((0,0,55,32)).tobytes()
                           if first is None: first=now; previous=sample
-                          elif now-first>=.4 and sample!=previous:
-                              return round((first-since)*1000)
-                      else: first=None; previous=None
+                          else:
+                              if sample!=previous: changes+=1
+                              previous=sample
+                              first_ms=round((first-since)*1000)
+                              if startup and now-first>=2 and changes>=2:
+                                  return first_ms,round((now-since)*1000)
+                              if not startup and now-first>=.4 and changes: return first_ms
+                      else: first=None; previous=None; changes=0
                   time.sleep(.45)
               raise RuntimeError(f'No verified moving video for {kind}/{n}')
 
@@ -267,7 +272,7 @@ jobs:
                   if url: break
                   time.sleep(1); tree=dump()
               if not url: raise RuntimeError('Strix pairing URL not exposed in UI')
-              host,port,token=url.groups(); body=urllib.parse.urlencode({'t':token,'type':'combined','playlists':BASE+'/playlist.m3u','addons':BASE+'/addon/manifest.json','buffer':'10','lowRam':'true'}).encode()
+              host,port,token=url.groups(); body=urllib.parse.urlencode({'t':token,'publicLinks':'1','type':'combined','playlists':BASE+'/playlist.m3u','addons':BASE+'/addon/manifest.json','buffer':'10','lowRam':'true'}).encode()
               # Connect from guest itself: Strix binds to guest LAN IP, not host localhost.
               request=(f'POST /?t={token} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n').encode()+body
               start=time.monotonic(); out=run(['adb','shell','-T','toybox','nc','-w','8',host,port],data=request,timeout=20).decode(errors='replace')
@@ -356,7 +361,12 @@ jobs:
                   snap(v+'-first-video'); stage='configured-startup'
                   for trial in range(3):
                       adb('shell','am','force-stop',package); time.sleep(1); t=time.monotonic(); ms=launch(); rows.append({'app':v,'test':'configured activity start','sample':trial,'ms':ms,'status':'am start TotalTime (not first video)'})
-                      time.sleep(3)
+                      try:
+                          first,stable=verify_video(1,t,seconds=20,startup=True)
+                          for metric,value in [('configured first picture',first),('configured sustained picture',stable)]:
+                              rows.append({'app':v,'test':metric,'sample':trial,'ms':value,'status':'verified'})
+                      except RuntimeError:
+                          rows.append({'app':v,'test':'configured first picture','sample':trial,'status':'automatic playback unverified'})
                   # Re-enter first channel after restart; Nuvio may return to home rather than guide.
                   if not visible_color(screenshot(),'red'):
                       if v=='nuvio':
@@ -370,6 +380,14 @@ jobs:
                           ms=verify_video(target,t); rows.append({'app':v,'test':'channel switch','sample':i,'channel':target,'ms':ms,'status':'verified'}); current=target
                       except Exception as e:
                           rows.append({'app':v,'test':'channel switch','sample':i,'channel':target,'status':'failed/unverified: '+str(e)}); snap(v+'-switch-failure'); break
+                  if v=='strix':
+                      stage='keypad'
+                      for target in ([2,1,2] if current%2 else [1,2,1]):
+                          t=time.monotonic(); key('KEYCODE_'+str(target),'KEYCODE_DPAD_CENTER')
+                          first,stable=verify_video(target,t,startup=True)
+                          for metric,value in [('keypad first picture',first),('keypad sustained picture',stable)]:
+                              rows.append({'app':v,'test':metric,'channel':target,'ms':value,'status':'verified'})
+                          current=target
                   stage='sustained'; start=time.monotonic(); sample(0,'playback RAM'); deadline=start+MINUTES*60; i=0
                   while time.monotonic()<deadline:
                       time.sleep(min(30,max(0,deadline-time.monotonic()))); i+=1
@@ -386,6 +404,9 @@ jobs:
                   save(v+'-logcat.txt',adb('logcat','-d','-t','1200',check=False)); adb('shell','am','force-stop',package,check=False); adb('uninstall',package,check=False)
                   save('status.json',statuses); save('samples.json',rows)
 
+          def verified_starts(app):
+              return {r['sample'] for r in rows if r['app']==app and r['test']=='configured sustained picture' and r['status']=='verified'}
+
           def main():
               prepare_media(); srv=ThreadingHTTPServer(('127.0.0.1',8765),Server); threading.Thread(target=srv.serve_forever,daemon=True).start()
               # host loopback is exposed by Android emulator's 10.0.2.2 alias.
@@ -397,15 +418,18 @@ jobs:
               with (REPORT/'samples.csv').open('w',newline='') as f:
                   w=csv.DictWriter(f,fieldnames=['app','test','sample','channel','ms','pss_mib','elapsed_s','status']); w.writeheader(); w.writerows(rows)
               lines=['# Controlled IPTV playback benchmark','', 'Android 11 x86 TV emulator, 2 cores / 2 GiB RAM. 1,800 channels, five imported categories, seven-day XMLTV fixture. H.264/AAC synthetic rolling HLS, alternating 720p/1080p. No personal URLs.','', '| Metric | Strix | NuvioPlusIPTV |','|---|---:|---:|']
-              for test in ['playlist import UI ready','first verified video','configured activity start','channel switch','playback RAM']:
+              for test in ['playlist import UI ready','first verified video','configured activity start','configured first picture','configured sustained picture','channel switch','keypad first picture','keypad sustained picture','playback RAM']:
                   vals=[]
                   for v in ('strix','nuvio'):
                       data=[r.get('pss_mib' if test=='playback RAM' else 'ms') for r in rows if r['app']==v and r['test']==test]; data=[x for x in data if x is not None]
                       vals.append(f'{statistics.median(data):.1f} (n={len(data)}; max {max(data):.1f})' if data else 'N/A')
                   lines.append(f'| {test} ({"MiB" if test=="playback RAM" else "ms"}) | {vals[0]} | {vals[1]} |')
+              starts=[f"{len(verified_starts(app))}/3" for app in ('strix','nuvio')]
+              lines.append(f'| Configured cold starts with verified moving video | {starts[0]} | {starts[1]} |')
               lines+=['','## Status','']+[f'- {v}: '+json.dumps(s) for v,s in statuses.items()]+['','Video latency is an observed upper-bound estimate using screenshot polling, not a decoder callback. UI/setup differences affect import-ready timings. CPU snapshots are raw; sustained samples are not peak RAM. No verified cross-app favourites, custom groups, numeric Nuvio switching, merged-source fallback, installed storage or addon benchmarks yet. The synthetic addon and failure route are fixtures for a later verified setup. Emulator software decoding differs from ARMv7 hardware.']
               text='\n'.join(lines)+'\n'; save('summary.md',text)
               with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(text)
+              if verified_starts('strix') != set(range(3)): raise SystemExit('Strix did not verify moving video on all three configured cold starts. See report artifact.')
               if any(statuses.get(v,{}).get('playback')!='verified' or statuses[v].get('sustained')!='completed with periodic video and segment checks' for v in ('strix','nuvio')) or any(r['test']=='channel switch' and r['status']!='verified' for r in rows): raise SystemExit('One or more playback checks unverified; see report artifact.')
 
           if __name__=='__main__': main()

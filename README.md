@@ -54,7 +54,7 @@ Android 8.0 (API 26) or newer is required. Sideload the appropriate APK and add 
 
 ## Getting started
 
-1. Open **Enter links on TV** to add M3U or live addon URLs directly. You can also configure sources in the mobile app or use the phone browser option on the TV.
+1. Open **Enter links on TV** to add M3U or live addon URLs directly. Use **Enter Xtream login** on the TV for a provider username and password, or configure the source on your phone and use encrypted sync. The optional phone browser form is for public links on your home network. Enter private playlist or addon URLs directly on the TV or in the mobile app.
 2. Organize channels into a custom group, assign numbers and optionally add fallback sources.
 3. If you configured sources in the mobile app, pair your TV and phone on the same local network and sync the configuration.
 4. Choose the TV startup group and fullscreen preference for convenient remote-first playback.
