@@ -196,13 +196,15 @@ def s7(n, minutes=5, jitter=False):
         while time.monotonic() - t0 < minutes * 60:
             time.sleep(30)
             pss.append(b.pss_kb())
-        cpu = (b.cpu_ticks(p) - c0) / (time.monotonic() - t0)  # ticks/s at 100 Hz == % of one core
+        c1 = b.cpu_ticks(p)
+        # A failed /proc read or a restarted process leaves CPU unknown instead of aborting the run.
+        cpu = (c1 - c0) / (time.monotonic() - t0) if c0 is not None and c1 is not None and b.pid() == p else None  # % of one core
         marks = b.read_marks()
         dropped = sum(int(d or 0) for t, e, d in marks if e == "dropped_frames" and t >= start)
         rebuffers = sum(1 for t, e, _ in marks if e == "rebuffer_start" and t >= start)
         if jitter:
             b.control(rtt=0)
-        yield {"cpu_pct_one_core": round(cpu, 1), "pss_mib": round(statistics.median(pss) / 1024, 1),
+        yield {"cpu_pct_one_core": round(cpu, 1) if cpu is not None else None, "pss_mib": round(statistics.median(pss) / 1024, 1),
                "dropped_frames": dropped, "rebuffers": rebuffers, "jitter": jitter}
 
 
@@ -430,11 +432,13 @@ def install(apk, fresh=True):
         time.sleep(25)  # let the guide ingest and list warm-up finish once
 
 
-def run_suites(label, suites, samples, out, block=0):
+def run_suites(label, suites, samples, out, block=0, per_block=None):
     b.control(reset=1, gate=0)
     with out.open("a") as f:
         for name in suites:
             n = samples if samples > 0 else DEFAULT_SAMPLES[name] if samples == 0 else max(1, DEFAULT_SAMPLES[name] // 2)
+            if per_block and name in per_block:
+                n = per_block[name]
             log(f"[{label}] {name} x{n}")
             for i, row in enumerate(SUITES[name](n)):
                 row.update(suite=name, label=label, block=block, i=i)
@@ -507,6 +511,7 @@ def main():
     a.add_argument("--labels", default="A,B")
     a.add_argument("--suites", default="S1,S2,S3,S4,S5")
     a.add_argument("--samples", type=int, default=0, help="per build, split across 2 blocks each")
+    a.add_argument("--per-block", default="", help="per-suite samples in each block, e.g. S1:6,S7:1")
     a.add_argument("--out")
     p = sub.add_parser("report")
     p.add_argument("path")
@@ -530,7 +535,8 @@ def main():
     half = max(1, args.samples // 2) if args.samples else -1
     for block, (apk, label) in enumerate([(args.a, la), (args.b, lb), (args.b, lb), (args.a, la)]):
         install(apk)
-        run_suites(label, suites, half, out, block)
+        per_block = dict((k, int(v)) for k, v in (x.split(":") for x in args.per_block.split(",") if x))
+        run_suites(label, suites, half, out, block, per_block)
     report(out)
 
 

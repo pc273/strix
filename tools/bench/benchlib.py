@@ -128,10 +128,14 @@ def pss_kb():
     return int(m.group(1)) if m else None
 
 
-def cpu_ticks(p):
-    """utime+stime of the app process (clock ticks, 100 Hz on the emulator)."""
-    fields = sh(f"cat /proc/{p}/stat", check=False).rsplit(")", 1)[-1].split()
-    return int(fields[11]) + int(fields[12]) if len(fields) > 12 else None
+def cpu_ticks(p, attempts=3):
+    """utime+stime of the app process (clock ticks, 100 Hz on the emulator); None if unreadable."""
+    for _ in range(attempts):
+        fields = sh(f"cat /proc/{p}/stat", check=False).rsplit(")", 1)[-1].split()
+        if len(fields) > 12:
+            return int(fields[11]) + int(fields[12])
+        time.sleep(0.5)
+    return None
 
 
 def setup_sources(playlists, addons=(), import_wait=20):
