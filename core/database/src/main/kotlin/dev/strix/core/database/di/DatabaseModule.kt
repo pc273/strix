@@ -2,6 +2,8 @@ package dev.strix.core.database.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -16,6 +18,13 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    private val sourcePublicationMigration =
+        object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE catalogue_publication (token TEXT NOT NULL, id INTEGER NOT NULL PRIMARY KEY)")
+            }
+        }
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -26,6 +35,7 @@ object DatabaseModule {
             .addMigrations(
                 CatalogueMigration,
                 PlaylistIdentityMigration,
+                sourcePublicationMigration,
             ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 

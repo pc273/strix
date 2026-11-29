@@ -5,6 +5,8 @@ plugins {
 
 android {
     namespace = "dev.strix.core.data"
+    testOptions.targetSdk = StrixSdk.TARGET
+    defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 }
 
 // Implementation layer: wires Room + network behind the :core:domain contracts.
@@ -25,6 +27,8 @@ dependencies {
     implementation(libs.androidx.security.crypto)
     implementation(libs.kotlinx.coroutines.android)
 
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)

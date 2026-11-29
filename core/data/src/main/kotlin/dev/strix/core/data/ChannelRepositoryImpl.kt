@@ -256,16 +256,19 @@ class ChannelRepositoryImpl
         override fun categories(): Flow<List<String>> = dao.observeCategories()
 
         override suspend fun refreshFrom(source: StreamSourceConfig): StrixResult<Int> =
+            refreshFrom(source) {}
+
+        internal suspend fun refreshFrom(source: StreamSourceConfig, beforeCommit: suspend () -> Unit): StrixResult<Int> =
             withContext(dispatchers.io) {
                 when (source) {
-                    is StreamSourceConfig.M3u -> importM3u(source.url)
-                    is StreamSourceConfig.Xtream -> importXtream(source)
-                    is StreamSourceConfig.Combined -> importCombined(source)
+                    is StreamSourceConfig.M3u -> importM3u(source.url, beforeCommit)
+                    is StreamSourceConfig.Xtream -> importXtream(source, beforeCommit)
+                    is StreamSourceConfig.Combined -> importCombined(source, beforeCommit)
                 }
             }
 
         /** Import all requested sources atomically; a failed fetch leaves the old catalogue intact. */
-        private suspend fun importCombined(config: StreamSourceConfig.Combined): StrixResult<Int> =
+        private suspend fun importCombined(config: StreamSourceConfig.Combined, beforeCommit: suspend () -> Unit): StrixResult<Int> =
             try {
                 val addonChannels = if (config.playlistUrls.isEmpty()) importAddonChannels(config.addonUrls) else emptyList()
                 database.withTransaction {
@@ -292,9 +295,12 @@ class ChannelRepositoryImpl
                     if (count == 0) throw IOException("No compatible Live TV channels")
                     // Keep primary playlist first so addon categories do not displace its numbers.
                     dao.finalizeGroupsInPlaylistOrder()
+                    beforeCommit()
                     count
                 }.asSuccess()
             } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: SourceInstaller.Failure) {
                 throw e
             } catch (e: Exception) {
                 // Do not expose configured manifest URLs or tokens in errors.
@@ -312,17 +318,17 @@ class ChannelRepositoryImpl
             }.awaitAll().flatten()
         }
 
-        private suspend fun importM3u(url: String): StrixResult<Int> =
+        private suspend fun importM3u(url: String, beforeCommit: suspend () -> Unit): StrixResult<Int> =
             try {
                 retryWithBackoff(
                     maxAttempts = MAX_FETCH_ATTEMPTS,
                     shouldRetry = { it is IOException },
-                ) { fetchAndImportM3u(url) }.asSuccess()
+                ) { fetchAndImportM3u(url, beforeCommit) }.asSuccess()
             } catch (e: IOException) {
                 StrixError.Network(message = e.message, cause = e).asFailure()
             }
 
-        private suspend fun fetchAndImportM3u(url: String): Int {
+        private suspend fun fetchAndImportM3u(url: String, beforeCommit: suspend () -> Unit): Int {
             val request = Request.Builder().url(url).build()
             return okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("Unexpected HTTP ${response.code}")
@@ -342,12 +348,13 @@ class ChannelRepositoryImpl
                     }
                     if (count == 0) throw IOException("No playable channels in playlist")
                     dao.finalizeGroups()
+                    beforeCommit()
                     count
                 }
             }
         }
 
-        private suspend fun importXtream(config: StreamSourceConfig.Xtream): StrixResult<Int> =
+        private suspend fun importXtream(config: StreamSourceConfig.Xtream, beforeCommit: suspend () -> Unit): StrixResult<Int> =
             try {
                 retryWithBackoff(
                     maxAttempts = MAX_FETCH_ATTEMPTS,
@@ -368,6 +375,7 @@ class ChannelRepositoryImpl
                         }
                         if (count == 0) throw IOException("No playable channels in playlist")
                         dao.finalizeGroups()
+                        beforeCommit()
                         count
                     }
                 }.asSuccess()

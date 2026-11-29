@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import dev.strix.core.database.entity.CataloguePublication
 import dev.strix.core.database.entity.ChannelEntity
 import dev.strix.core.database.entity.ChannelFtsEntity
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,12 @@ data class ChannelNameRow(
  */
 @Dao
 interface ChannelDao {
+    @Query("SELECT token FROM catalogue_publication WHERE id = 1")
+    fun publishedToken(): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun publish(publication: CataloguePublication)
+
     /** Total channels in the fixed catalogue (those with a `channelNumber`). */
     @Query("SELECT COUNT(*) FROM channels WHERE channelNumber > 0")
     suspend fun numberedCount(): Int

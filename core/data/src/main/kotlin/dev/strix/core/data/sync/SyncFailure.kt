@@ -1,6 +1,8 @@
 package dev.strix.core.data.sync
 
-class SyncFailure(val explanation: String) : IllegalStateException(explanation) {
+class SyncFailure(val explanation: String, val reason: Reason = Reason.Other) : IllegalStateException(explanation) {
+    enum class Reason { SaveCredentials, Import, Other }
+
     companion object {
         fun describe(e: Exception): String = when(e) {
             is SyncFailure -> e.explanation

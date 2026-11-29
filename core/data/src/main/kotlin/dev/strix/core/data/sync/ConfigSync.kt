@@ -1,12 +1,11 @@
 package dev.strix.core.data.sync
 
-import dev.strix.core.common.result.StrixResult
 import dev.strix.core.data.TvPreferences
 import dev.strix.core.data.ChannelGroups
 import dev.strix.core.data.ChannelSources
 import dev.strix.core.data.ChannelNumbers
 import dev.strix.core.domain.onboarding.CredentialStore
-import dev.strix.core.domain.onboarding.CredentialReceiver
+import dev.strix.core.data.SourceInstaller
 import dev.strix.core.domain.repository.ChannelRepository
 import dev.strix.core.model.*
 import org.json.JSONArray
@@ -23,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
 @Singleton
 class ConfigSync @Inject constructor(
     private val store: CredentialStore,
-    private val receiver: CredentialReceiver,
+    private val installer: SourceInstaller,
     private val repository: ChannelRepository,
     private val prefs: TvPreferences,
 ) {
@@ -85,8 +84,12 @@ class ConfigSync @Inject constructor(
         )
     } }
     suspend fun saveSource(source: StreamSourceConfig) {
-        if (repository.refreshFrom(source) !is StrixResult.Success) throw SyncFailure("Playlist import failed. Check source availability and retry.")
-        if (receiver.receive(source) !is StrixResult.Success) throw SyncFailure("Could not save source configuration.")
+        try {
+            installer.install(source)
+        } catch (failure: SourceInstaller.Failure) {
+            if (failure.savingCredentials) throw SyncFailure("Could not save source configuration.", SyncFailure.Reason.SaveCredentials)
+            throw SyncFailure("Playlist import failed. Check source availability and retry.", SyncFailure.Reason.Import)
+        }
     }
     companion object {
         fun sourceJson(source: StreamSourceConfig): JSONObject = JSONObject().apply {

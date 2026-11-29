@@ -9,6 +9,8 @@
 - On TV, check the saved provider while the opening screen is being drawn so playback can start preparing earlier.
 - Keep private playlist URLs out of saved channel IDs and unnamed channel labels. Existing favourites, groups, numbers and backup source order carry over when upgrading or restoring a backup.
 - Keep the previous catalogue when a configured playlist contains no playable channels.
+- Keep the selected provider and its channel list together when Android stops Strix during setup or sync.
+- Channel changes reuse the provider settings already read at launch.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.

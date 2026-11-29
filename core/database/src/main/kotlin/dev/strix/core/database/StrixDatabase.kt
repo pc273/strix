@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import dev.strix.core.database.dao.ChannelDao
 import dev.strix.core.database.dao.EpgProgrammeDao
+import dev.strix.core.database.entity.CataloguePublication
 import dev.strix.core.database.entity.ChannelEntity
 import dev.strix.core.database.entity.ChannelFtsEntity
 import dev.strix.core.database.entity.EpgProgrammeEntity
@@ -14,12 +15,13 @@ import dev.strix.core.database.entity.EpgProgrammeEntity
  */
 @Database(
     entities = [
+        CataloguePublication::class,
         ChannelEntity::class,
         ChannelFtsEntity::class,
         EpgProgrammeEntity::class,
         dev.strix.core.database.entity.StagedProgramme::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class StrixDatabase : RoomDatabase() {
