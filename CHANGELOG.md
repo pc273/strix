@@ -11,6 +11,7 @@
 - While Strix switches to a channel’s backup source, the spinner says “Trying backup 2 of 3”.
 - On TV, a quick run of CH+ or CH− presses shows each channel as you pass it and tunes only the one you stop on, so a burst no longer starts and drops several streams. A single press still tunes immediately.
 - On TV, holding OK in fullscreen opens Sources after half a second, while you are still holding it. Releasing OK no longer activates the first item in Sources.
+- In the TV menu, opening a page puts focus on its first option instead of Back, and Back returns you to the option you came from, including deep in Settings.
 
 ### Channel browsing and programme guide
 
