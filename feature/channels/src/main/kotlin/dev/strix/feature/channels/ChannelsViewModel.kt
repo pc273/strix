@@ -626,7 +626,11 @@ class ChannelsViewModel
             return if (forward) pagingRepository.firstChannel() else pagingRepository.lastChannel()
         }
 
-        private suspend fun stepChannel(forward: Boolean) {
+        /** [tune] is false while more CH± presses are queued: move the selection and OSD only. */
+        private suspend fun stepChannel(
+            forward: Boolean,
+            tune: Boolean,
+        ) {
             val current = focusedChannel.value?.id ?: return
             val category = navigationCategory()
             val group = if (isSavedGroup(category)) memberIndex(category).takeIf { it.at(0) != null } else null
@@ -648,7 +652,7 @@ class ChannelsViewModel
             currentCoroutineContext().ensureActive()
             if (showAllChannels) selectedCategory.value = null
             query.value = ""
-            showFullscreen(target, index.coerceAtLeast(0))
+            showFullscreen(target, index.coerceAtLeast(0), tune = tune)
             if (index < 0) {
                 catalogueOutsideHome = true
                 mutableLanding.value = null
@@ -863,12 +867,16 @@ class ChannelsViewModel
             listIndex: Int?,
             startupTune: Boolean = false,
             reselectSources: Boolean = false,
+            tune: Boolean = true,
         ) {
             catalogueOutsideHome = false
             focusedChannel.value = channel
-            if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
             mutableLanding.value = PendingLanding(listIndex, channel.id.value)
-            playChannel(channel, explicitTune = true, startupTune = startupTune, reselectSources = reselectSources)
+            if (tune) {
+                val remembered = channel.channelNumber > 0 || library.value.any { it.id == channel.id }
+                if (remembered) preferences.lastId = channel.id.value
+                playChannel(channel, explicitTune = true, startupTune = startupTune, reselectSources = reselectSources)
+            }
             mutableMode.value = ScreenMode.Fullscreen
         }
 
