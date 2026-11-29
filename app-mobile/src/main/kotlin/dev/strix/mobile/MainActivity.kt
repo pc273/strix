@@ -622,9 +622,15 @@ class MainActivity : ComponentActivity() {
         }
         val controls=actionRow(body)
         val list = ListView(this); body.addView(list, LinearLayout.LayoutParams(-1,0,1f))
+        val pagination = actionRow(body)
+        val pageSize = 80
+        var offset = 0
+        var total = 0
+        var loadedQuery = ""
         var displayed = emptyList<Channel>()
         var selecting=false
-        val selected=linkedSetOf<String>()
+        val selected = mutableMapOf<String, Pair<Int, Channel>>()
+        var changingPage = false
         lateinit var draw: () -> Unit
         lateinit var load: () -> Unit
         fun setOrder(from:String,to:String){
@@ -640,13 +646,42 @@ class MainActivity : ComponentActivity() {
         }
         draw = {
             controls.removeAllViews()
+            pagination.removeAllViews()
+            pagination.visibility = View.GONE
+            if (!favouritesOnly && groupKey == null && total > pageSize) {
+                pagination.visibility = View.VISIBLE
+                smallAction(pagination, "Previous") { if (!busy && offset > 0) { offset -= pageSize; changingPage = true; load() } }
+                    .isEnabled = offset > 0
+                smallAction(pagination, "Next") { if (!busy && offset + pageSize < total) { offset += pageSize; changingPage = true; load() } }
+                    .isEnabled = offset + pageSize < total
+            }
             if(selecting){
-                smallAction(controls,if(selected.size==displayed.size && displayed.isNotEmpty())"Clear" else "All"){if(selected.size==displayed.size)selected.clear()else selected.addAll(displayed.map{it.id.value});draw()}
-                smallAction(controls,"Edit (${selected.size})",true){if(!busy && selected.isNotEmpty())bulkDestination(displayed.filter{it.id.value in selected})}
+                val allSelected = selected.size == if (groupKey == null && !favouritesOnly) total else displayed.size
+                smallAction(controls, if (allSelected) "Clear" else "All") {
+                    if (!busy && allSelected) {
+                        selected.clear()
+                        draw()
+                    } else if (!busy) {
+                        task("Selecting channels…") {
+                            val rows = if (groupKey == null && !favouritesOnly && total > displayed.size) {
+                                val imported = repository.observeChannels(loadedQuery).first()
+                                val addons = prefs.library.filter { loadedQuery.isBlank() || it.label.contains(loadedQuery, true) }
+                                (imported + addons).distinctBy { it.id }
+                            } else displayed
+                            rows.forEachIndexed { index, channel -> selected[channel.id.value] = index to channel }
+                            draw()
+                        }
+                    }
+                }
+                smallAction(controls, "Edit (${selected.size})", true) {
+                    if (!busy && selected.isNotEmpty()) bulkDestination(selected.values.sortedBy { it.first }.map { it.second })
+                }
                 if(groupKey!=null || favouritesOnly)smallAction(controls,"Remove"){if(selected.isNotEmpty())AlertDialog.Builder(this).setMessage("Remove ${selected.size} selected channels from this group?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->if(addMembers(groupKey,displayed.filter{it.id.value in selected},true))load()}.show()}
-                smallAction(controls,"Done"){selecting=false;selected.clear();draw()}
+                smallAction(controls,"Done"){selecting=false;selected.clear();load()}
             }else{
-                if (displayed.isNotEmpty()) smallAction(controls,"Select"){if(!busy){selecting=true;draw()}}
+                if (displayed.isNotEmpty()) smallAction(controls,"Select") {
+                    if (!busy) { selecting = true; draw() }
+                }
                 if(groupKey!=null || favouritesOnly)smallAction(controls,"+ Add channels",true){groupPicker(groupKey){home()}}
             }
             controls.visibility = if (controls.childCount == 0) View.GONE else View.VISIBLE
@@ -654,16 +689,23 @@ class MainActivity : ComponentActivity() {
             val move:((String,String)->Unit)?=if(saved && query.text.isBlank() && !selecting) ::setOrder else null
             val options:((Channel)->Unit)?=if(selecting)null else {c -> if(!busy)channelOptions(c,{home()},{load()})}
             val first=list.firstVisiblePosition;val top=list.getChildAt(0)?.top ?: 0
-            showChannels(list, displayed, move, if (selecting) selected else null, options, groupNumbers = saved) { c ->
-                if(!busy){if(selecting){if(!selected.add(c.id.value))selected.remove(c.id.value);draw()}else play(c,false,{home()})}
+            showChannels(list, displayed, move, if (selecting) selected.keys else null, options, groupNumbers = saved) { c ->
+                if(!busy){if(selecting){if (selected.remove(c.id.value) == null) selected[c.id.value] = (offset + displayed.indexOf(c)) to c; draw()}else play(c,false,{home()})}
             }
             list.setSelectionFromTop(first,top)
             if(selecting)status.text="${selected.size} selected · tap rows to select"
         }
         load = {
-            selecting=false;selected.clear();homeQuery=query.text.toString().trim()
+            homeQuery = query.text.toString().trim()
+            if (!changingPage || loadedQuery != homeQuery) {
+                selecting = false
+                selected.clear()
+            }
+            changingPage = false
             task("Loading channels…") {
                 val q=homeQuery;val chosen=prefs.groups.firstOrNull{it.key==groupKey}
+                if (q != loadedQuery || chosen != null || favouritesOnly) offset = 0
+                loadedQuery = q
                 displayed =
                     if (chosen != null || favouritesOnly) {
                         val members = groupChannels(chosen?.ids ?: prefs.favourites)
@@ -671,14 +713,18 @@ class MainActivity : ComponentActivity() {
                             q.isBlank() || it.label.contains(q, true)
                         }
                     } else {
-                        val imported = repository.observeChannels(q.takeIf { it.isNotBlank() }).first()
-                        val savedAddons = prefs.library.filter { q.isBlank() || it.label.contains(q, true) }
-                        (imported + savedAddons).distinctBy { it.id }
+                        val window = repository.catalogueWindow(q, offset, pageSize)
+                        offset = window.offset
+                        total = window.total
+                        window.channels
                     }
                 draw()
+                list.setSelection(0)
                 status.text = when {
+                    selecting -> "${selected.size} selected · tap rows to select"
                     credentials.current() == null -> "Add a source in Settings or sync with your TV."
                     displayed.isEmpty() -> "No channels in this list."
+                    chosen == null && !favouritesOnly && total > pageSize -> "${offset + 1}–${offset + displayed.size} of $total channels"
                     else -> resources.getQuantityString(R.plurals.channel_count, displayed.size, displayed.size) +
                         if ((chosen != null || favouritesOnly) && q.isBlank()) " · drag ≡ to reorder" else ""
                 }
@@ -688,7 +734,13 @@ class MainActivity : ComponentActivity() {
             text = "Search"
             setOnClickListener { hideKeyboard(query); load() }
         }, LinearLayout.LayoutParams(-2, dp(46)).apply { marginStart = dp(8) })
-        query.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){hideKeyboard(query);load();true}else false}
+        query.setOnEditorActionListener { _, action, event ->
+            val enter = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            if (action == EditorInfo.IME_ACTION_SEARCH || enter) {
+                if (!enter || event?.action == android.view.KeyEvent.ACTION_DOWN) { hideKeyboard(query); load() }
+                true
+            } else false
+        }
         query.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){homeQuery=s?.toString().orEmpty()}
