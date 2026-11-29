@@ -15,6 +15,7 @@
 - Reduce database work for channel stepping, keypad entry and browsing All Channels.
 - Browse the phone catalogue in pages and select channels across pages.
 - Keep addon playback headers on the selected stream’s origin, including when media resources or redirects use another host.
+- After at least 20 seconds in standby or away from Strix, a playing, seekable live channel catches up while leaving room for your adaptive buffer. Paused programmes stay paused, and on-demand videos resume where you left them.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.

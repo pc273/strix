@@ -2,8 +2,10 @@ package dev.strix.core.player.playback
 
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -50,7 +52,8 @@ class StreamPlaybackController(
     private var retryCount = 0
     private var recovering = false
     private var wantsPlayback = true
-    private var activeApp = true
+    private var backgroundedAtMs: Long? = null
+    private val activeApp: Boolean get() = backgroundedAtMs == null
     private var retryOnResume = false
     private var targetBufferMs = 10_000L
     private var lastProgress = SystemClock.elapsedRealtime()
@@ -294,23 +297,45 @@ class StreamPlaybackController(
         player.playWhenReady = wantsPlayback && activeApp
         if (wantsPlayback) startWatchdog() else stopWatchdog()
     }
+
     fun pause() {
-        activeApp = false
+        if (!activeApp) return
+        backgroundedAtMs = SystemClock.elapsedRealtime()
         stopWatchdog()
         player.pause()
     }
+
     fun resume() {
-        if (activeApp) return
-        activeApp = true
+        val pausedAt = backgroundedAtMs ?: return
+        backgroundedAtMs = null
         if (!wantsPlayback) return
         if (retryOnResume || mutablePicture.value == Picture.Unavailable) {
             retry()
             return
         }
         lastProgress = SystemClock.elapsedRealtime()
-        if (active != null) player.play()
+        if (active != null) {
+            val rejoinLive =
+                shouldRejoinLiveStream(
+                    backgroundDurationMs = lastProgress - pausedAt,
+                    isLive = player.isCurrentMediaItemLive,
+                    isDynamic = player.isCurrentMediaItemDynamic,
+                    isSeekable = player.isCurrentMediaItemSeekable,
+                )
+            if (rejoinLive) {
+                val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+                val resumeAt = liveResumePositionMs(window.durationMs, window.defaultPositionMs, targetBufferMs)
+                if (resumeAt == C.TIME_UNSET) {
+                    player.seekToDefaultPosition()
+                } else if (resumeAt > player.currentPosition) {
+                    player.seekTo(resumeAt)
+                }
+            }
+            player.play()
+        }
         startWatchdog()
     }
+
     fun stop() {
         generation++
         job?.cancel()
@@ -342,4 +367,27 @@ class StreamPlaybackController(
         const val RESOLVE_TIMEOUT_MS = 12_000L
         const val STARTUP_FALLBACK_MS = 8_000L
     }
+}
+
+// Reuse buffered video after a brief interruption. A longer absence can leave the
+// paused position far behind the moving live window.
+private const val LIVE_REJOIN_DELAY_MS = 20_000L
+
+internal fun shouldRejoinLiveStream(
+    backgroundDurationMs: Long,
+    isLive: Boolean,
+    isDynamic: Boolean,
+    isSeekable: Boolean,
+): Boolean = backgroundDurationMs >= LIVE_REJOIN_DELAY_MS && isLive && isDynamic && isSeekable
+
+internal fun liveResumePositionMs(
+    windowDurationMs: Long,
+    defaultPositionMs: Long,
+    bufferTargetMs: Long,
+): Long {
+    if (windowDurationMs == C.TIME_UNSET || defaultPositionMs == C.TIME_UNSET) return defaultPositionMs
+    // Cap the requested reserve on short playlists to avoid seeking into expiring segments.
+    // An earlier position chosen by the broadcaster still takes precedence.
+    val reserveMs = minOf(bufferTargetMs, windowDurationMs / 2)
+    return minOf(defaultPositionMs, windowDurationMs - reserveMs)
 }
