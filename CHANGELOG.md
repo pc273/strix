@@ -22,6 +22,10 @@
 - The programme guide refreshes itself when it is more than 12 hours old or runs out within 6 hours. The download waits until playback has settled and runs at low priority.
 - Playlists refresh themselves after 12 hours, only while a channel is playing fullscreen. When the provider reports the playlist is unchanged, Strix keeps the current list without rewriting it.
 
+### Performance
+
+- The TV app download is about 1 MB smaller (3.6 MB instead of 4.6 MB), and there is a third less code to load at startup.
+
 ## 0.8.0 — TV playback, channel navigation and guide
 
 ### Playback and remote controls
