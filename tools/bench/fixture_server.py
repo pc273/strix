@@ -121,6 +121,7 @@ class State:
         self.drop = {}  # channel -> remaining dropped connections
         self.addon_down = False
         self.dead = set()  # channels made permanently unavailable
+        self.header_gate = True  # timing suites turn this off so stepping never lands on a 403
 
     def log(self, **event):
         with self.lock:
@@ -267,7 +268,7 @@ def make_handler(state, cfg, port_role):
             if kind == "bhang":
                 time.sleep(120)
                 return 0, "hang"
-            if (kind == "addonlive" or (kind == "live" and n in HEADER_CHANNELS)) and not self.headers_ok():
+            if (kind == "addonlive" or (kind == "live" and n in HEADER_CHANNELS and state.header_gate)) and not self.headers_ok():
                 self.send(403, b"missing headers", "text/plain")
                 return 403, "headers"
             if kind == "bseg403" and part.endswith(".ts"):
@@ -390,11 +391,13 @@ def make_handler(state, cfg, port_role):
                     state.drop[ch] = int(one("drop"))
                 if one("addon") is not None:
                     state.addon_down = one("addon") == "down"
+                if one("gate") is not None:
+                    state.header_gate = one("gate") == "1"
                 if one("dead") is not None:
                     (state.dead.add if one("dead") == "1" else state.dead.discard)(ch)
                 body = {"rtt": state.rtt_ms, "bw": state.bandwidth_kbps, "addon_down": state.addon_down,
                         "stall": {k: round(v - time.monotonic(), 1) for k, v in state.stall.items() if v > time.monotonic()},
-                        "forbid": state.forbid, "drop": state.drop, "dead": sorted(state.dead),
+                        "forbid": state.forbid, "drop": state.drop, "dead": sorted(state.dead), "gate": state.header_gate,
                         "clock": round(time.monotonic() - state.begin, 3)}
             self.send(200, json.dumps(body).encode(), "application/json")
             return 200, "control"

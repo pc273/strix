@@ -158,7 +158,7 @@ def setup_sources(playlists, addons=()):
 
 # --- StrixPerf marks ----------------------------------------------------------------------
 
-MARK = re.compile(r"StrixPerf\s*:\s*(\d+)\s+(\w+)\s*(.*)$")
+MARK = re.compile(r"StrixPerf[^:]*:\s*(\d+)\s+(\w+)\s*(.*)$")
 
 
 def clear_marks():
@@ -194,3 +194,18 @@ def key_time(code, after_ms):
             if len(parts) == 2 and int(parts[0]) == code and int(parts[1]) >= after_ms:
                 return int(parts[1])
     return None
+
+
+def ensure_network(seconds=60):
+    """Emulator Wi-Fi occasionally drops its address; heal it outside any timed window."""
+    if "1 received" in sh("ping -c1 -W2 10.0.2.2", check=False):
+        return True
+    print("network down on emulator; toggling Wi-Fi", flush=True)
+    sh("svc wifi disable; sleep 1; svc wifi enable", check=False)
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if "1 received" in sh("ping -c1 -W2 10.0.2.2", check=False):
+            time.sleep(2)
+            return True
+        time.sleep(2)
+    raise RuntimeError("emulator network did not recover")
