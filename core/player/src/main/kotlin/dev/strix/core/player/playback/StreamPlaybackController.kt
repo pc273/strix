@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
+import dev.strix.core.model.PlaybackReferences
 import dev.strix.core.model.PlaybackOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +38,8 @@ class StreamPlaybackController(
     private var generation = 0L
     private var key: String? = null
     private var job: Job? = null
-    private var referenceProvider: (suspend () -> List<String>)? = null
+    private var remaining: (suspend () -> List<String>)? = null
+    private var referenceProvider: (suspend () -> PlaybackReferences)? = null
     private var resolver: (suspend (String) -> List<PlaybackOption>)? = null
     private var refs = emptyList<String>()
     private var refIndex = 0
@@ -81,7 +83,7 @@ class StreamPlaybackController(
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             mutableIsPlaying.value = isPlaying
-            if (isPlaying && active != null && !recovering && refs.size > 1) activeReference?.let { ref ->
+            if (isPlaying && active != null && !recovering && (refs.size > 1 || remaining != null)) activeReference?.let { ref ->
                 if (reportedReference != ref) { reportedReference = ref; runCatching { onWorkingReference?.invoke(ref) } }
             }
         }
@@ -138,13 +140,14 @@ class StreamPlaybackController(
 
     fun play(
         requestKey: String,
-        references: suspend () -> List<String>,
+        references: suspend () -> PlaybackReferences,
         resolve: suspend (String) -> List<PlaybackOption>,
         onWorking: ((String) -> Unit)? = null,
         explicitTune: Boolean = false,
         startupTune: Boolean = false,
+        reselectSources: Boolean = false,
     ) {
-        if (requestKey == key) {
+        if (requestKey == key && !reselectSources) {
             if (explicitTune && (mutablePicture.value == Picture.Unavailable || !wantsPlayback)) togglePlayPause()
             return
         }
@@ -167,6 +170,7 @@ class StreamPlaybackController(
         recovering = true
         player.stop()
         applySpeed(1f)
+        remaining = null
         refs = emptyList()
         activeReference = null
         reportedReference = null
@@ -179,9 +183,10 @@ class StreamPlaybackController(
         mutablePicture.value = Picture.Connecting
         job = scope.launch {
             try {
-                val found = referenceProvider?.invoke().orEmpty().distinct()
+                val found = referenceProvider?.invoke() ?: return@launch
                 if (id == generation) {
-                    refs = found
+                    refs = found.initial.distinct()
+                    remaining = found.remaining
                     advance(id)
                 }
             } catch (e: CancellationException) { throw e }
@@ -196,7 +201,11 @@ class StreamPlaybackController(
                 if (!tried.add(candidate.url to candidate.headers)) continue
                 if (start(candidate)) return
             }
-            if (refIndex >= refs.size) { unavailable(); return }
+            if (refIndex >= refs.size) {
+                loadRemaining(id)
+                if (id != generation || deferRetryIfPaused()) return
+                if (refIndex >= refs.size) { unavailable(); return }
+            }
             val ref = refs[refIndex++]
             activeReference = ref
             val resolved = try { withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolver?.invoke(ref) }.orEmpty() }
@@ -208,7 +217,16 @@ class StreamPlaybackController(
         }
     }
 
-    private fun hasAlternatives(): Boolean = optionIndex < options.size || refIndex < refs.size
+    private suspend fun loadRemaining(id: Long) {
+        val load = remaining ?: return
+        val extra = try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        if (id == generation) {
+            remaining = null
+            refs = (refs + extra).distinct()
+        }
+    }
+
+    private fun hasAlternatives(): Boolean = remaining != null || optionIndex < options.size || refIndex < refs.size
 
     private fun start(candidate: PlaybackOption): Boolean {
         val startupTune = bufferNextSourceForStartup
@@ -253,6 +271,8 @@ class StreamPlaybackController(
             // Exit the listener callback before mutating the player again.
             delay(100)
             if (id != generation || deferRetryIfPaused()) return@launch
+            if (optionIndex >= options.size) loadRemaining(id)
+            if (id != generation || deferRetryIfPaused()) return@launch
             if (retryCount == 0 && refs.size == 1 && activeReference?.startsWith("addon:") == false) {
                 val ok = start(failed)
                 retryCount = 1
@@ -266,7 +286,7 @@ class StreamPlaybackController(
     }
 
     private fun deferRetryIfPaused(): Boolean {
-        if (activeApp) return false
+        if (activeApp && wantsPlayback) return false
         // Start a fresh tune on return if recovery was interrupted in the background.
         retryOnResume = true
         return true
@@ -342,6 +362,7 @@ class StreamPlaybackController(
         stopWatchdog()
         key = null
         active = null
+        remaining = null
         refs = emptyList()
         options = emptyList()
         tried.clear()

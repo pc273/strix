@@ -100,8 +100,15 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     var disabledAddons: Set<String>
         get() = prefs.getStringSet("disabled_addons", emptySet()).orEmpty().toSet()
         set(value) { require(value.size <= 64 && value.all { it.matches(Regex("[0-9a-f]{32}")) }); prefs.edit().putStringSet("disabled_addons", value.toSet()).apply() }
+    private var decodedSources: Pair<String, Map<String, List<String>>>? = null
     var sourceGroups: Map<String, List<String>>
-        get() = runCatching { ChannelSources.decode(org.json.JSONObject(prefs.getString("source_groups", "{}"))) }.getOrDefault(emptyMap())
+        @Synchronized get() {
+            val raw = prefs.getString("source_groups", "{}").orEmpty()
+            decodedSources?.let { if (it.first == raw) return it.second }
+            return runCatching { ChannelSources.decode(org.json.JSONObject(raw)) }.getOrDefault(emptyMap()).also {
+                decodedSources = raw to it
+            }
+        }
         set(value) { prefs.edit().putString("source_groups", ChannelSources.encode(value).toString()).apply() }
     private data class NumberIndex(val byKey: Map<String,Int>, val byNumber: Map<Int,String>)
     @Volatile private var numberCache: NumberIndex? = null

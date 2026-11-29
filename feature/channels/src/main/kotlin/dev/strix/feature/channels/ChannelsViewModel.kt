@@ -16,7 +16,6 @@ import dev.strix.core.data.ChannelGroup
 import dev.strix.core.data.ChannelGroupRules
 import dev.strix.core.data.HomeListVisibility
 import dev.strix.core.model.ChannelId
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import dev.strix.core.domain.epg.EpgRepository
 import dev.strix.core.domain.onboarding.CredentialStore
@@ -24,6 +23,7 @@ import dev.strix.core.domain.repository.ChannelRepository
 import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelCategory
 import dev.strix.core.model.StreamSourceConfig
+import dev.strix.core.model.PlaybackReferences
 import dev.strix.core.model.PlaybackOption
 import dev.strix.core.network.addon.AddonClient
 import dev.strix.core.model.epg.NowNext
@@ -34,6 +34,8 @@ import dev.strix.feature.channels.state.ChannelsUiState
 import dev.strix.feature.channels.state.PendingLanding
 import dev.strix.feature.channels.state.ScreenMode
 import dev.strix.feature.channels.zap.KeypadZapController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -57,6 +59,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -379,9 +382,6 @@ class ChannelsViewModel
         fun setAddonEnabled(key: String, enabled: Boolean) {
             preferences.disabledAddons = if (enabled) preferences.disabledAddons - key else preferences.disabledAddons + key
         }
-        private suspend fun sourceReferences(channel: Channel, config: StreamSourceConfig.Combined?): List<String> =
-            ChannelSources.references(channel,preferences.sourceGroups,library.value,channelRepository,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)
-
         fun loadStreams(
             channel: Channel,
             reference: String? = null,
@@ -434,7 +434,7 @@ class ChannelsViewModel
             controller.play("source:${channel.id.value}:${reference.hashCode()}", {
                 val config = credentialStore.current() as? StreamSourceConfig.Combined
                 controller.configureBuffer(config?.bufferSeconds ?: 10, config?.lowRam ?: true)
-                listOf(reference)
+                PlaybackReferences(listOf(reference))
             }, { ref ->
                 val config = credentialStore.current() as? StreamSourceConfig.Combined
                 if(ref.startsWith("addon:")) {
@@ -449,7 +449,7 @@ class ChannelsViewModel
             if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
             mutableLanding.value = null
             mutableMode.value = ScreenMode.Fullscreen
-            controller.play("manual:${channel.id.value}:${option.hashCode()}", { listOf(option.url) }, { listOf(option) })
+            controller.play("manual:${channel.id.value}:${option.hashCode()}", { PlaybackReferences(listOf(option.url)) }, { listOf(option) })
         }
         fun cycleChannel(forward: Boolean) {
             viewModelScope.launch {
@@ -608,7 +608,9 @@ class ChannelsViewModel
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
                     controller.configureBuffer(config?.bufferSeconds ?: 10, config?.lowRam ?: true)
                     // Primary first, then alternate variants. Resolve addon URLs only if needed.
-                    preferences.prioritise(channel, sourceReferences(channel, config))
+                    withContext(Dispatchers.IO) {
+                        ChannelSources.playback(channel, preferences, library.value, channelRepository, config?.addonUrls.orEmpty(), addonClient)
+                    }
                 },
                 resolve = { reference ->
                     if (reference.startsWith("addon:")) {

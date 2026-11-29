@@ -5,6 +5,13 @@ import dev.strix.core.model.Channel
 import dev.strix.core.model.ChannelId
 import dev.strix.core.model.LiveChannelIdentity
 import dev.strix.core.network.addon.AddonClient
+import dev.strix.core.model.PlaybackReferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -46,25 +53,61 @@ object ChannelSources {
 
     data class Source(val reference: String, val label: String)
 
-    suspend fun sources(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,
-        repo: ChannelRepository, urls: List<String>, disabled: Set<String>, client: AddonClient): List<Source> {
+    private fun orderedMembers(channel: Channel, groups: Map<String, List<String>>): List<String> {
         val anchor = channel.id.value
-        val stablePrefix = if (anchor.startsWith("m3u:") && !channel.epgChannelId.isNullOrBlank()) anchor.substringBeforeLast(':') else null
-        val previous = if (stablePrefix == null) null else groups.keys.singleOrNull { it.startsWith("$stablePrefix:") && it.substringAfterLast(':').matches(Regex("[0-9a-f]{24}")) }
-        val ids = if(previous != null && owner(anchor,groups)==anchor && anchor !in groups) groups.getValue(previous).map { if(it==previous) anchor else it } else members(anchor,groups)
-        val saved = library.associateBy { it.id.value }
-        val result = mutableListOf<Source>()
-        fun add(c: Channel) {
-            val provider = if(c.streamUrl.startsWith("addon:")) c.group ?: "Addon" else "IPTV"
-            result += Source(c.streamUrl, "$provider · ${c.name}")
+        val ids = members(anchor, groups)
+        if (ids.size > 1 || !anchor.startsWith("m3u:") || channel.epgChannelId.isNullOrBlank()) return ids
+        val prefix = anchor.substringBeforeLast(':') + ":"
+        val previous = groups.keys.singleOrNull { it.startsWith(prefix) && it.substringAfterLast(':').matches(playlistHash) }
+        return previous?.let { groups.getValue(it).map { id -> if (id == it) anchor else id } } ?: ids
+    }
+
+    private val playlistHash = Regex("[0-9a-f]{24}")
+
+    private fun orderedSources(
+        channel: Channel, ids: List<String>, library: List<Channel>, repo: ChannelRepository,
+        urls: List<String>, disabled: Set<String>, client: AddonClient,
+    ): Flow<Source> = flow {
+        val seen = HashSet<String>()
+        suspend fun offer(c: Channel) {
+            if (seen.add(c.streamUrl) && allowed(c.streamUrl, urls, disabled, client)) {
+                val provider = if (c.streamUrl.startsWith("addon:")) c.group ?: "Addon" else "IPTV"
+                emit(Source(c.streamUrl, "$provider · ${c.name}"))
+            }
         }
         for (id in ids) {
-            val c = if (id == anchor) channel else saved[id] ?: repo.channelById(ChannelId(id)) ?: continue
-            add(c)
-            if (!c.streamUrl.startsWith("addon:")) repo.variants(c.id).filter { LiveChannelIdentity.compatible(c,it) }.forEach(::add)
+            val member = if (channel.id.value == id) channel else library.firstOrNull { it.id.value == id }
+                ?: repo.channelById(ChannelId(id)) ?: continue
+            offer(member)
+            if (!member.streamUrl.startsWith("addon:")) {
+                repo.variants(member.id).filter { LiveChannelIdentity.compatible(member, it) }.forEach { offer(it) }
+            }
         }
-        // Never guess that another addon's catalogue ID identifies the same live feed.
-        return result.distinctBy { it.reference }.filter { allowed(it.reference,urls,disabled,client) }
+    }
+
+    suspend fun sources(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,
+        repo: ChannelRepository, urls: List<String>, disabled: Set<String>, client: AddonClient): List<Source> =
+        orderedSources(channel, orderedMembers(channel, groups), library, repo, urls, disabled, client).toList()
+
+    suspend fun playback(channel: Channel, prefs: TvPreferences, library: List<Channel>,
+        repo: ChannelRepository, urls: List<String>, client: AddonClient): PlaybackReferences {
+        val ids = orderedMembers(channel, prefs.sourceGroups)
+        val ordered = orderedSources(channel, ids, library, repo, urls, prefs.disabledAddons, client)
+        if (ids.size == 1 && (channel.streamUrl.startsWith("addon:") || !repo.hasAlternate(channel.id))) {
+            return PlaybackReferences(listOfNotNull(ordered.firstOrNull()?.reference))
+        }
+        return preferredFirst(ordered, prefs.rememberedSource(channel))
+    }
+
+    internal suspend fun preferredFirst(ordered: Flow<Source>, remembered: ((String) -> Boolean)?): PlaybackReferences {
+        val first = ordered.firstOrNull() ?: return PlaybackReferences(emptyList())
+        val preferred = if (remembered == null || remembered(first.reference)) first
+            else ordered.firstOrNull { remembered(it.reference) } ?: first
+        return PlaybackReferences(listOf(preferred.reference)) {
+            withContext(Dispatchers.IO) {
+                ordered.toList().map { it.reference }.filterNot { it == preferred.reference }
+            }
+        }
     }
 
     suspend fun references(channel: Channel, groups: Map<String,List<String>>, library: List<Channel>,

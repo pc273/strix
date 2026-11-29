@@ -1408,7 +1408,8 @@ class MainActivity : ComponentActivity() {
         applyOrientation();applyPlayerLayout();showPlayerControls()
         task("Resolving stream…") {
             val source=credentials.current() as? StreamSourceConfig.Combined
-            val refs=playerRefs(c,vod)
+            val automaticLive = !vod && prefs.autoStream
+            val refs=if (automaticLive) emptyList() else playerRefs(c,vod)
             val p=if(vod)factory.create()else factory.createPreview();player=p;view.player=p;vodId=if(vod)c.id.value else null
             var manual=false;var queue=emptyList<PlaybackOption>();var index=0
             if(seek!=null){
@@ -1430,14 +1431,17 @@ class MainActivity : ComponentActivity() {
                 override fun onIsPlayingChanged(isPlaying:Boolean){if(player===p && isPlaying)showPlayerControls()}
                 override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){if(player===p)pause.text=if(playWhenReady)"Pause"else "Play"}
             })
-            if(!vod && prefs.autoStream){
+            if(automaticLive){
                 val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource);liveController=controller
                 controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
                 pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream · choose Streams"}}}
                 var generation=0
                 fun startLive(choice:StreamChoice?){
-                    val ordered=if(choice==null)refs else (listOf(choice.ref)+refs.filterNot{it==choice.ref})
-                    controller.play("${c.id.value}:${++generation}",{ordered},{ref->if(choice!=null && ref==choice.ref)listOf(choice.option)+choice.alternatives.filterNot{it==choice.option}else resolveOptions(ref,false)},onWorking={prefs.remember(c,it)})
+                    controller.play("${c.id.value}:${++generation}",{
+                        if (choice == null) withContext(Dispatchers.IO) {
+                            ChannelSources.playback(c, prefs, prefs.library, repository, source?.addonUrls.orEmpty(), addons)
+                        } else dev.strix.core.model.PlaybackReferences(listOf(choice.ref)) { playerRefs(c, false) }
+                    },{ref->if(choice!=null && ref==choice.ref)listOf(choice.option)+choice.alternatives.filterNot{it==choice.option}else resolveOptions(ref,false)},onWorking={prefs.remember(c,it)})
                 }
                 selectStream={startLive(it)};startLive(initial);return@task
             }
