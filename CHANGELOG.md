@@ -10,10 +10,12 @@
 - On TV, an unavailable channel now retries on its own after 5, 15, 30 and 60 seconds, then every 2 minutes for up to 10 minutes, and right away when the network comes back. The screen shows “Retrying in 15 s · Press OK to retry now”. Addon channels resolve fresh stream links on each attempt, so an addon that was slow or offline at startup recovers without pressing OK. Retries stop when you change channel, pause or leave Strix.
 - While Strix switches to a channel’s backup source, the spinner says “Trying backup 2 of 3”.
 - On TV, a quick run of CH+ or CH− presses shows each channel as you pass it and tunes only the one you stop on, so a burst no longer starts and drops several streams. A single press still tunes immediately.
+- On TV, holding OK in fullscreen opens Sources after half a second, while you are still holding it. Releasing OK no longer activates the first item in Sources.
 
 ### Channel browsing and programme guide
 
 - Adding or removing a favourite no longer reloads All Channels or a category, so the list keeps its position and focus. Favourites and custom groups still update straight away.
+- Switching between the channel list, the TV guide, setup and sync is instant instead of fading over the video.
 
 ## 0.8.0 — TV playback, channel navigation and guide
 

@@ -1,5 +1,7 @@
 package dev.strix
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -29,7 +31,16 @@ fun StrixNavHost(startRoute: StateFlow<String?>) {
         val start = route ?: return@StrixTheme Box(Modifier.fillMaxSize())
 
         val navController = rememberNavController()
-        NavHost(navController = navController, startDestination = start) {
+        // Instant switches: the default crossfade composes two full screens over live video
+        // for its whole duration, which a 2-core TV box feels.
+        NavHost(
+            navController = navController,
+            startDestination = start,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+        ) {
             composable(Routes.ONBOARDING) {
                 OnboardingScreen(
                     onSync = { navController.navigate("sync") },
