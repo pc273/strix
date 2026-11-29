@@ -16,6 +16,7 @@
     <string name="channels_up_next">Next · %1$s</string>
     <string name="channels_channel_unavailable">Channel unavailable</string>
     <string name="channels_retry_with_ok">Press OK to retry</string>
+    <string name="channels_buffering">Buffering…</string>
     <string name="channels_keypad_tuning">→ %1$s</string>
     <string name="channels_refresh_failed">Couldn\'t refresh channels</string>
 

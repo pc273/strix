@@ -30,6 +30,7 @@ import dev.strix.core.model.PlaybackOption
 import dev.strix.core.network.addon.AddonClient
 import dev.strix.core.model.epg.NowNext
 import dev.strix.core.player.StrixPlayerFactory
+import dev.strix.core.player.playback.NetworkGate
 import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.feature.channels.state.ChannelsIntent
 import dev.strix.feature.channels.state.ChannelsUiState
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -98,6 +100,7 @@ class ChannelsViewModel
             playerFactory.createPreview(smoothStartup = true),
             viewModelScope,
             playerFactory::mediaSource,
+            network = NetworkGate(context),
         )
 
         /** The single ExoPlayer instance the UI binds its PlayerView to. */
@@ -105,6 +108,12 @@ class ChannelsViewModel
 
         /** Explicit playback picture state (Connecting / Playing / Unavailable). */
         val picture: StateFlow<StreamPlaybackController.Picture> = controller.picture
+
+        /** The current source has drawn a frame (video stays hidden on a new tune until then). */
+        val firstFrame: StateFlow<Boolean> = controller.firstFrame
+
+        /** Rebuffering or reconnecting while the last picture stays on screen. */
+        val buffering: StateFlow<Boolean> = controller.buffering
 
         /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
@@ -693,9 +702,16 @@ class ChannelsViewModel
             mode.flatMapLatest { if (it == ScreenMode.Fullscreen) focusedChannel else previewSource }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
+        // Latched per channel: a rebuffer or reconnect no longer clears and re-queries Now/Next.
+        private val epgReadyFor: StateFlow<ChannelId?> =
+            picture
+                .filter { it == StreamPlaybackController.Picture.Playing }
+                .map { playingId.value }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
         private val canLoadPreviewEpg =
-            combine(mode, picture) { mode, picture ->
-                mode == ScreenMode.Browsing || picture == StreamPlaybackController.Picture.Playing
+            combine(mode, epgReadyFor, previewChannel) { mode, ready, channel ->
+                mode == ScreenMode.Browsing || (channel != null && ready == channel.id)
             }.distinctUntilChanged()
 
         /** Now/Next for settled browse focus or after the fullscreen player is ready. */

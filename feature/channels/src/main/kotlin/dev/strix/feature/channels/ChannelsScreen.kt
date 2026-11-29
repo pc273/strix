@@ -101,6 +101,8 @@ fun ChannelsScreen(
     val previewEpg by viewModel.previewEpg.collectAsStateWithLifecycle()
     val mode by viewModel.mode.collectAsStateWithLifecycle()
     val picture by viewModel.picture.collectAsStateWithLifecycle()
+    val firstFrame by viewModel.firstFrame.collectAsStateWithLifecycle()
+    val buffering by viewModel.buffering.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val landing by viewModel.pendingLanding.collectAsStateWithLifecycle()
     val keypadInput by viewModel.keypad.input.collectAsStateWithLifecycle()
@@ -454,6 +456,8 @@ fun ChannelsScreen(
             previewHasVideo = previewChannel?.id == playingChannelId,
             menuOpen = menu,
             picture = picture,
+            firstFrame = firstFrame,
+            buffering = buffering,
             channel = previewChannel,
             epg = previewEpg,
             slotRect = slotRect,

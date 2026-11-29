@@ -4,6 +4,8 @@
   SurfaceView) is used so the surface transforms cleanly under a Compose graphicsLayer
   during the preview->fullscreen scale/translate morph; a SurfaceView can glitch or
   punch through during that animation on API 30.
+  keep_content_on_player_reset keeps the last frame through a same-source reconnect;
+  the scene hides the surface on a new tune until that source's first frame.
 -->
 <androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -11,4 +13,5 @@
     android:layout_height="match_parent"
     app:use_controller="false"
     app:surface_type="texture_view"
-    app:resize_mode="fit" />
+    app:resize_mode="fit"
+    app:keep_content_on_player_reset="true" />

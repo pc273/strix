@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,6 +82,8 @@ fun FullscreenPlayerScene(
     previewHasVideo: Boolean,
     menuOpen: Boolean,
     picture: Picture,
+    firstFrame: Boolean,
+    buffering: Boolean,
     channel: Channel?,
     epg: NowNext?,
     slotRect: Rect,
@@ -165,8 +168,23 @@ fun FullscreenPlayerScene(
             origin = origin,
             full = full,
             progress = progress,
-            visible = !menuOpen && (expanded || previewHasVideo) && picture == Picture.Playing,
+            visible = !menuOpen && (expanded || previewHasVideo) && picture == Picture.Playing && firstFrame,
         )
+    }
+
+    // A rebuffer or reconnect keeps the last picture; a static chip says why it paused.
+    if (expanded && !menuOpen && buffering && picture == Picture.Playing) {
+        Box(Modifier.fillMaxSize().padding(top = 36.dp, end = 48.dp), contentAlignment = Alignment.TopEnd) {
+            Text(
+                text = stringResource(R.string.channels_buffering),
+                color = StrixPalette.OnBackground,
+                fontSize = 16.sp,
+                modifier =
+                    Modifier
+                        .background(StrixPalette.Background, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
     }
 
     // Fullscreen input + overlay.

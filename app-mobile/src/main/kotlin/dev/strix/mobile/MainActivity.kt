@@ -1432,7 +1432,7 @@ class MainActivity : ComponentActivity() {
                 override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){if(player===p)pause.text=if(playWhenReady)"Pause"else "Play"}
             })
             if(automaticLive){
-                val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource);liveController=controller
+                val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource,network=dev.strix.core.player.playback.NetworkGate(this));liveController=controller
                 controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
                 pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream · choose Streams"}}}
                 var generation=0

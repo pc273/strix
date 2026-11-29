@@ -31,12 +31,21 @@ class StreamPlaybackController(
     private val scope: CoroutineScope,
     private val mediaSource: (PlaybackOption, Boolean, Boolean) -> MediaSource,
     private val unavailableTimeoutMs: Long = 15_000L,
+    private val network: NetworkReadiness? = null,
 ) {
     enum class Picture { Connecting, Playing, Unavailable }
     private val mutablePicture = MutableStateFlow(Picture.Connecting)
     val picture: StateFlow<Picture> = mutablePicture.asStateFlow()
     private val mutableIsPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = mutableIsPlaying.asStateFlow()
+
+    /** The current source has drawn a frame; a new tune, restart or fallback hides video until it does. */
+    private val mutableFirstFrame = MutableStateFlow(false)
+    val firstFrame: StateFlow<Boolean> = mutableFirstFrame.asStateFlow()
+
+    /** Rebuffering after the first frame: the last picture stays up with a small indicator. */
+    private val mutableBuffering = MutableStateFlow(false)
+    val buffering: StateFlow<Boolean> = mutableBuffering.asStateFlow()
     private var generation = 0L
     private var key: String? = null
     private var job: Job? = null
@@ -65,24 +74,32 @@ class StreamPlaybackController(
     private var reachedReady = false
     private var speed = 1f
     private var slowTicks = 0L
+    private var healthySinceMs = 0L
+    private var checkNetworkOnNextStart = true
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             if (active == null || recovering) return
             when (state) {
                 Player.STATE_READY -> {
-                    if (reachedReady && mutablePicture.value == Picture.Connecting) PerfMarks.mark("rebuffer_end")
+                    if (mutableBuffering.value) PerfMarks.mark("rebuffer_end")
+                    mutableBuffering.value = false
                     reachedReady = true
                     mutablePicture.value = Picture.Playing
                     lastProgress = SystemClock.elapsedRealtime()
                     lastPosition = player.currentPosition
                 }
                 Player.STATE_BUFFERING -> {
-                    if (reachedReady) PerfMarks.mark("rebuffer_start")
-                    mutablePicture.value = Picture.Connecting
+                    healthySinceMs = 0L
+                    if (mutableFirstFrame.value) {
+                        if (!mutableBuffering.value) PerfMarks.mark("rebuffer_start")
+                        mutableBuffering.value = true
+                    } else {
+                        mutablePicture.value = Picture.Connecting
+                    }
                     lastProgress = SystemClock.elapsedRealtime()
                 }
-                Player.STATE_ENDED -> recover("stream_ended")
+                Player.STATE_ENDED -> recover("stream_ended", null)
             }
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -92,12 +109,13 @@ class StreamPlaybackController(
             }
         }
         override fun onRenderedFirstFrame() {
+            if (active == null || recovering) return
             PerfMarks.mark("first_frame")
+            mutableFirstFrame.value = true
         }
         override fun onPlayerError(error: PlaybackException) {
             val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-            val reason = error.errorCodeName
-            recover(if (httpStatus == null) reason else "$reason HTTP $httpStatus")
+            recover(error.errorCodeName, httpStatus)
         }
     }
 
@@ -127,6 +145,7 @@ class StreamPlaybackController(
                     if (kotlin.math.abs(position - lastPosition) > 150) {
                         lastProgress = now
                         lastPosition = position
+                        rearmWhenHealthy(now)
                     }
                     // Slow down modestly while the forward cushion grows; restore 1x once reached.
                     // Live-edge control is disabled per item by the factory. This is best-effort.
@@ -139,9 +158,31 @@ class StreamPlaybackController(
                     applySpeed(next)
                 }
                 val stallLimit = if (!reachedReady && hasAlternatives()) minOf(unavailableTimeoutMs, STARTUP_FALLBACK_MS) else unavailableTimeoutMs
-                if (now - lastProgress > stallLimit) recover("no_playback_progress")
+                if (now - lastProgress > stallLimit) recover("no_playback_progress", null)
             }
         }
+    }
+
+    // A stream that recovered and then played for a while gets a fresh retry budget, so a
+    // later blip is handled like the first one instead of going straight to Unavailable.
+    private fun rearmWhenHealthy(now: Long) {
+        if (healthySinceMs == 0L) {
+            healthySinceMs = now
+            return
+        }
+        val current = active ?: return
+        if (now - healthySinceMs < RecoveryPolicy.REARM_AFTER_MS) return
+        if (retryCount > 0 || (current.url to current.headers) in tried) {
+            retryCount = 0
+            tried.remove(current.url to current.headers)
+            PerfMarks.mark("rearm")
+        }
+    }
+
+    /** After launch, wake or a lost connection, give Wi-Fi a moment to come back first. */
+    private suspend fun awaitNetworkIfDown() {
+        val gate = network ?: return
+        if (!gate.isUp()) gate.await(RecoveryPolicy.NETWORK_WAIT_MS)
     }
 
     fun configureBuffer(seconds: Int, lowRam: Boolean) {
@@ -196,9 +237,14 @@ class StreamPlaybackController(
         tried.clear()
         retryCount = 0
         wantsPlayback = true
+        clearPicture()
         mutablePicture.value = Picture.Connecting
+        val checkNetwork = checkNetworkOnNextStart
+        checkNetworkOnNextStart = false
         job = scope.launch {
             try {
+                if (checkNetwork) awaitNetworkIfDown()
+                if (id != generation) return@launch
                 val found = referenceProvider?.invoke() ?: return@launch
                 if (id == generation) {
                     refs = found.initial.distinct()
@@ -244,7 +290,11 @@ class StreamPlaybackController(
 
     private fun hasAlternatives(): Boolean = remaining != null || optionIndex < options.size || refIndex < refs.size
 
-    private fun start(candidate: PlaybackOption): Boolean {
+    /** [keepPicture]: a same-source retry keeps this channel's last frame up while it reconnects. */
+    private fun start(
+        candidate: PlaybackOption,
+        keepPicture: Boolean = false,
+    ): Boolean {
         val startupTune = bufferNextSourceForStartup
         bufferNextSourceForStartup = false
         active = null
@@ -260,7 +310,13 @@ class StreamPlaybackController(
             lastProgress = SystemClock.elapsedRealtime()
             lastPosition = 0L
             reachedReady = false
-            mutablePicture.value = Picture.Connecting
+            healthySinceMs = 0L
+            if (keepPicture && mutableFirstFrame.value) {
+                mutableBuffering.value = true
+            } else {
+                clearPicture()
+                mutablePicture.value = Picture.Connecting
+            }
             player.playWhenReady = wantsPlayback && activeApp
             player.prepare()
             startWatchdog()
@@ -272,16 +328,19 @@ class StreamPlaybackController(
         }
     }
 
-    private fun recover(reason: String) {
+    private fun recover(
+        reason: String,
+        httpStatus: Int?,
+    ) {
         val failed = active ?: return
         if (recovering) return
-        // Error messages and throwables can contain credentials from the stream URL.
-        if (!retryOnResume) {
-            Log.w(TAG, "Live stream recovery: $reason, foreground=$activeApp, started=$reachedReady")
-        }
+        if (!retryOnResume) logRecovery(reason, httpStatus)
         if (deferRetryIfPaused()) return
-        PerfMarks.mark("recover", reason.substringBefore(' '))
+        PerfMarks.mark("recover", reason)
+        val failure = RecoveryPolicy.classify(reason, httpStatus)
+        if (mutableFirstFrame.value) mutableBuffering.value = true
         recovering = true
+        healthySinceMs = 0L
         stopWatchdog()
         val id = generation
         job?.cancel()
@@ -291,16 +350,44 @@ class StreamPlaybackController(
             if (id != generation || deferRetryIfPaused()) return@launch
             if (optionIndex >= options.size) loadRemaining(id)
             if (id != generation || deferRetryIfPaused()) return@launch
-            if (retryCount == 0 && refs.size == 1 && activeReference?.startsWith("addon:") == false) {
-                val ok = start(failed)
-                retryCount = 1
-                if (ok) return@launch
-            }
+            if (retrySameSource(id, failed, failure)) return@launch
+            awaitNetworkIfDown()
+            if (id != generation || deferRetryIfPaused()) return@launch
             active = null
             player.stop()
+            clearPicture()
             mutablePicture.value = Picture.Connecting
             advance(id)
         }
+    }
+
+    // Error messages and throwables can contain credentials from the stream URL; log codes only.
+    private fun logRecovery(
+        reason: String,
+        httpStatus: Int?,
+    ) {
+        val status = httpStatus?.let { " HTTP $it" }.orEmpty()
+        Log.w(TAG, "Live stream recovery: $reason$status, foreground=$activeApp, started=$reachedReady")
+    }
+
+    /**
+     * Single-source IPTV retries the same stream (with backoff for network trouble); grouped
+     * channels fail over instead. Returns true when a retry was started.
+     */
+    private suspend fun retrySameSource(
+        id: Long,
+        failed: PlaybackOption,
+        failure: RecoveryPolicy.Failure,
+    ): Boolean {
+        if (refs.size != 1 || activeReference?.startsWith("addon:") != false) return false
+        val wait = RecoveryPolicy.sameSourceRetryDelayMs(failure, retryCount) ?: return false
+        if (wait > 0) delay(wait)
+        awaitNetworkIfDown()
+        if (id != generation || deferRetryIfPaused()) return true
+        val attempt = retryCount
+        val ok = start(failed, keepPicture = true)
+        retryCount = attempt + 1
+        return ok
     }
 
     private fun deferRetryIfPaused(): Boolean {
@@ -317,7 +404,14 @@ class StreamPlaybackController(
         player.stop()
         applySpeed(1f)
         PerfMarks.mark("unavailable")
+        clearPicture()
         mutablePicture.value = Picture.Unavailable
+    }
+
+    private fun clearPicture() {
+        if (mutableFirstFrame.value) PerfMarks.mark("video_hidden")
+        mutableFirstFrame.value = false
+        mutableBuffering.value = false
     }
 
     private fun applySpeed(value: Float) {
@@ -347,6 +441,7 @@ class StreamPlaybackController(
     fun resume() {
         val pausedAt = backgroundedAtMs ?: return
         backgroundedAtMs = null
+        checkNetworkOnNextStart = true
         if (!wantsPlayback) return
         if (retryOnResume || mutablePicture.value == Picture.Unavailable) {
             retry()
@@ -392,6 +487,7 @@ class StreamPlaybackController(
         bufferNextSourceForStartup = false
         player.stop()
         applySpeed(1f)
+        clearPicture()
         mutablePicture.value = Picture.Connecting
     }
     fun release() {
