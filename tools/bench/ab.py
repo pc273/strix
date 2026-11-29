@@ -232,12 +232,17 @@ def s8(n):
         marks = b.read_marks()
         hidden = 0
         down = None
+        # Builds with the video_hidden mark (1.3+) keep the picture through rebuffers; older
+        # builds hid video on every rebuffer, recovery and re-tune.
+        explicit = any(e == "video_hidden" for _, e, _ in marks)
+        hide_events = ("video_hidden", "unavailable") if explicit else ("rebuffer_start", "recover", "tune", "unavailable")
+        show_events = ("first_frame",) if explicit else ("first_frame", "rebuffer_end")
         for t, e, _ in marks:
             if t < start:
                 continue
-            if e in ("rebuffer_start", "recover", "tune") and down is None:
+            if e in hide_events and down is None:
                 down = t
-            if e in ("first_frame", "rebuffer_end") and down is not None:
+            if e in show_events and down is not None:
                 hidden += t - down
                 down = None
         yield {"fault": kind, "channel": ch, "video_hidden_ms": hidden + ((b.uptime_ms() - down) if down else 0),
@@ -303,17 +308,91 @@ def s11(n):
         yield stats
 
 
+def f1(n):
+    """Header-gated channels 6-10 must play (fixture returns 403 without playlist headers)."""
+    b.control(reset=1, gate=1)
+    cold_fullscreen()
+    settle(5)
+    for _ in range(n):
+        for ch in range(6, 11):
+            b.clear_marks()
+            clock = b.control()["clock"]
+            before = b.uptime_ms()
+            b.key(7 + ch % 10 if ch < 10 else 8)
+            if ch == 10:
+                b.key(7)
+            b.key(OK)
+            frame = b.wait_mark("first_frame", before, 15)
+            log = b.fixture_log(clock)
+            ok_segments = sum(1 for e in log if e["path"].startswith(f"/live/{ch}/") and e["path"].endswith(".ts")
+                              and e["status"] == 200)
+            forbidden = sum(1 for e in log if e["path"].startswith(f"/live/{ch}/") and e["status"] == 403)
+            yield {"channel": ch, "played": bool(frame) and ok_segments > 0, "forbidden": forbidden,
+                   "key_to_frame_ms": frame - before if frame else None}
+            settle(3)
+    b.control(reset=1, gate=0)
+
+
+def tune_number(number):
+    for d in str(number):
+        b.key(7 + int(d))
+    b.key(OK)
+
+
+def s13(n):
+    """Startup channel dead at launch (no backups): picture must return on its own."""
+    ch = 20
+    for i in range(n):
+        permanent = i % 2 == 1
+        b.control(reset=1, gate=0)
+        cold_fullscreen()
+        settle(3)
+        tune_number(ch)
+        settle(6)
+        b.stop_app()
+        b.control(ch=ch, dead=1)
+        b.clear_marks()
+        started, _ = cold_fullscreen(timeout=3)
+        p = None
+        if permanent:
+            settle(5)
+            p = b.pid()
+            c0, t0 = b.cpu_ticks(p), time.monotonic()
+            settle(175)
+            cpu = (b.cpu_ticks(p) - c0) / (time.monotonic() - t0)
+            retries = sum(1 for _, e, _ in b.read_marks() if e == "auto_retry")
+            yield {"case": "dead", "auto_retries_3min": retries, "cpu_pct_one_core": round(cpu, 1),
+                   "picture_without_input": False}
+        else:
+            settle(20)
+            b.control(ch=ch, dead=0)
+            revived = b.uptime_ms()
+            frame = b.wait_mark("first_frame", revived, 60)
+            yield {"case": "revived", "picture_without_input": bool(frame),
+                   "revive_to_frame_ms": frame - revived if frame else None,
+                   "auto_retries": sum(1 for _, e, _ in b.read_marks() if e == "auto_retry")}
+        b.control(ch=ch, dead=0)
+        b.control(reset=1, gate=0)
+
+
 SUITES = {"S1": s1, "S2": s2, "S3": s3, "S4": s4, "S5": s5, "S6": s6, "S7": s7, "S8": s8, "S9": s9,
-          "S10": s10, "S11": s11}
+          "S10": s10, "S11": s11, "S13": s13, "F1": f1}
 DEFAULT_SAMPLES = {"S1": 12, "S2": 24, "S3": 10, "S4": 12, "S5": 10, "S6": 4, "S7": 1, "S8": 3, "S9": 6,
-                   "S10": 10, "S11": 6}
+                   "S10": 10, "S11": 6, "S13": 2, "F1": 1}
 
 
 # --- Running and reporting ----------------------------------------------------------------
 
-def install(apk):
+def install(apk, fresh=True):
+    """Install a build. Fresh (default) clears data and re-imports the fixture, so builds with
+    different database versions can alternate and every block starts from the same state."""
     log(f"install {apk}")
     b.adb("install", "-r", str(apk), timeout=180)
+    if fresh:
+        b.ensure_network()
+        b.setup_sources(b.FIXTURE_PLAYLISTS, b.FIXTURE_ADDONS)
+        cold_fullscreen()
+        time.sleep(25)  # let the guide ingest and list warm-up finish once
 
 
 def run_suites(label, suites, samples, out, block=0):
@@ -345,7 +424,7 @@ def report(path):
              "| --- | --- | --- | " + " | ".join("---" for _ in labels) + (" | ---" if len(labels) == 2 else "") + " |"]
     for suite in dict.fromkeys(r["suite"] for r in rows):
         srows = [r for r in rows if r["suite"] == suite]
-        group_key = next((k for k in ("phase", "screen", "fault", "interval_ms", "jitter") if k in srows[0]), None)
+        group_key = next((k for k in ("phase", "screen", "fault", "interval_ms", "jitter", "case") if k in srows[0]), None)
         for group in dict.fromkeys(r.get(group_key) for r in srows):
             grows = [r for r in srows if r.get(group_key) == group]
             meta = {"suite", "label", "block", "i", group_key, "channel"}
