@@ -17,6 +17,14 @@ data class ChannelPage(
     val rows: List<ChannelEntity>,
 )
 
+private const val NUMBERING_BATCH_SIZE = 400
+
+// FTS documents are appended in playlist order. The last entry for an ID also wins the channel upsert.
+internal const val DELETE_SUPERSEDED_SEARCH_ROWS =
+    "DELETE FROM channels_fts WHERE rowid NOT IN (SELECT MAX(rowid) FROM channels_fts GROUP BY channelId)"
+
+data class PlaylistNumberRow(val channelId: String, val number: Int?, val sortIndex: Int)
+
 data class PlaylistChannelId(
     val playlistNumberKey: String,
     val channelId: String,
@@ -47,8 +55,8 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun publish(publication: CataloguePublication)
 
-    /** Total channels in the fixed catalogue (those with a `channelNumber`). */
-    @Query("SELECT COUNT(*) FROM channels WHERE channelNumber > 0")
+    /** Visible rows have consecutive catalogue positions starting at 1. Unnumbered rows use 0. */
+    @Query("SELECT COALESCE(MAX(channelNumber), 0) FROM channels WHERE channelNumber > 0")
     suspend fun numberedCount(): Int
 
     /**
@@ -105,12 +113,15 @@ interface ChannelDao {
     /**
      * Prefix search via the FTS index. [match] must be an FTS MATCH expression built
      * by `FtsQuery.prefixMatch`.
+     * Deduplicate FTS hits before looking up channels so they can be used as paging keys.
      */
     @Query(
         """
         SELECT c.* FROM channels AS c
-        JOIN channels_fts AS f ON f.channelId = c.channelId
-        WHERE channels_fts MATCH :match AND c.isPrimary = 1 AND c.category != 'Adulte'
+        JOIN (
+            SELECT DISTINCT channelId FROM channels_fts WHERE channels_fts MATCH :match
+        ) AS matched ON matched.channelId = c.channelId
+        WHERE c.isPrimary = 1 AND c.category != 'Adulte'
           AND (:category IS NULL OR c.category = :category)
         ORDER BY c.sortIndex ASC
         """,
@@ -138,8 +149,7 @@ interface ChannelDao {
     @Query(
         """
         SELECT c.* FROM channels AS c
-        JOIN channels_fts AS f ON f.channelId = c.channelId
-        WHERE channels_fts MATCH :match
+        WHERE c.channelId IN (SELECT channelId FROM channels_fts WHERE channels_fts MATCH :match)
         ORDER BY c.sortIndex ASC
         """,
     )
@@ -167,8 +177,7 @@ interface ChannelDao {
     @Query(
         """
         SELECT c.* FROM channels AS c
-        JOIN channels_fts AS f ON f.channelId = c.channelId
-        WHERE channels_fts MATCH :match
+        WHERE c.channelId IN (SELECT channelId FROM channels_fts WHERE channels_fts MATCH :match)
         ORDER BY c.sortIndex ASC LIMIT :limit
         """,
     )
@@ -244,6 +253,14 @@ interface ChannelDao {
     @Query("DELETE FROM channels_fts")
     suspend fun clearFts()
 
+    @Query(DELETE_SUPERSEDED_SEARCH_ROWS)
+    suspend fun deleteSupersededSearchRows()
+
+    /** A full import has one document per input row, but duplicate IDs replace earlier channel rows. */
+    suspend fun finishSearchIndex(importedRows: Int) {
+        if (importedRows > count()) deleteSupersededSearchRows()
+    }
+
     @Query("UPDATE channels SET isPrimary = 0")
     suspend fun clearPrimaryFlags()
 
@@ -292,41 +309,53 @@ interface ChannelDao {
         }
     }
 
-    @Query("SELECT * FROM channels WHERE isPrimary = 1 AND category != 'Adulte' ORDER BY sortIndex ASC")
-    suspend fun playlistRowsInOrder(): List<ChannelEntity>
+    @Query("SELECT channelId, number, sortIndex FROM channels WHERE isPrimary = 1 AND category != 'Adulte' " +
+        "AND sortIndex > :after ORDER BY sortIndex LIMIT :limit")
+    suspend fun numberingBatch(after: Int, limit: Int): List<PlaylistNumberRow>
 
-    @Query("UPDATE channels SET number = :remoteNumber WHERE channelId = :channelId")
-    suspend fun setRemoteNumber(channelId: String, remoteNumber: Int)
+    @Query("UPDATE channels SET channelNumber = :position, number = :remote WHERE channelId = :id")
+    suspend fun setPlaylistNumbers(id: String, position: Int, remote: Int)
 
     @Transaction
-    suspend fun finalizeGroupsInPlaylistOrder() {
+    suspend fun finalizeGroupsInPlaylistOrder(importedRows: Int) {
+        finishSearchIndex(importedRows)
         clearPrimaryFlags()
         markPrimaries()
-        val rows = playlistRowsInOrder()
         val used = HashSet<Int>()
         val explicit = HashMap<String, Int>()
-        for (row in rows) {
-            val preferred = row.number
-            if (row.channelId.startsWith("m3u:0:") && preferred != null && preferred in 1..99999 && used.add(preferred)) {
-                explicit[row.channelId] = preferred
+        var after = -1
+        do {
+            val rows = numberingBatch(after, NUMBERING_BATCH_SIZE)
+            for (row in rows) {
+                val preferred = row.number
+                if (row.channelId.startsWith("m3u:0:") && preferred != null && preferred in 1..99999 && used.add(preferred)) {
+                    explicit[row.channelId] = preferred
+                }
+                after = row.sortIndex
             }
-        }
+        } while (rows.size == NUMBERING_BATCH_SIZE)
         var next = (used.maxOrNull() ?: 0) + 1
-        for ((index, row) in rows.withIndex()) {
-            setChannelNumber(row.channelId, index + 1) // dense paging index
-            val remote = explicit[row.channelId] ?: run {
-                if (next > 99999) next = 1
-                while (next in used && next <= 99999) next++
-                check(next <= 99999) { "Too many numbered channels" }
-                next.also { used.add(it); next++ }
+        var position = 0
+        after = -1
+        do {
+            val rows = numberingBatch(after, NUMBERING_BATCH_SIZE)
+            for (row in rows) {
+                val remote = explicit[row.channelId] ?: run {
+                    if (next > 99999) next = 1
+                    while (next in used && next <= 99999) next++
+                    check(next <= 99999) { "Too many numbered channels" }
+                    next.also { used.add(it); next++ }
+                }
+                setPlaylistNumbers(row.channelId, ++position, remote)
+                after = row.sortIndex
             }
-            setRemoteNumber(row.channelId, remote)
-        }
+        } while (rows.size == NUMBERING_BATCH_SIZE)
     }
 
     /** Recomputes grouping + fixed numbering for every channel. Call once after an import. */
     @Transaction
-    suspend fun finalizeGroups() {
+    suspend fun finalizeGroups(importedRows: Int) {
+        finishSearchIndex(importedRows)
         clearPrimaryFlags()
         markPrimaries()
         assignChannelNumbers()

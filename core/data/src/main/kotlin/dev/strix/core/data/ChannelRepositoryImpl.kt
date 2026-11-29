@@ -294,7 +294,7 @@ class ChannelRepositoryImpl
                     count += importer.import(addonChannels.asSequence(), startIndex = count) { batch, fts -> dao.insertBatch(batch, fts) }
                     if (count == 0) throw IOException("No compatible Live TV channels")
                     // Keep primary playlist first so addon categories do not displace its numbers.
-                    dao.finalizeGroupsInPlaylistOrder()
+                    dao.finalizeGroupsInPlaylistOrder(count)
                     beforeCommit()
                     count
                 }.asSuccess()
@@ -347,7 +347,7 @@ class ChannelRepositoryImpl
                         }
                     }
                     if (count == 0) throw IOException("No playable channels in playlist")
-                    dao.finalizeGroups()
+                    dao.finalizeGroups(count)
                     beforeCommit()
                     count
                 }
@@ -374,7 +374,7 @@ class ChannelRepositoryImpl
                             dao.insertBatch(c, fts)
                         }
                         if (count == 0) throw IOException("No playable channels in playlist")
-                        dao.finalizeGroups()
+                        dao.finalizeGroups(count)
                         beforeCommit()
                         count
                     }

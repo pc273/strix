@@ -11,6 +11,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.strix.core.database.StrixDatabase
 import dev.strix.core.database.dao.ChannelDao
+import dev.strix.core.database.dao.DELETE_SUPERSEDED_SEARCH_ROWS
 import dev.strix.core.database.dao.EpgProgrammeDao
 import javax.inject.Singleton
 
@@ -18,6 +19,17 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    private val searchIndexMigration =
+        object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Freshly imported FTS rowids start at 1. Skip grouping ordinary catalogues on upgrade.
+                val checkDocuments =
+                    "SELECT EXISTS(SELECT 1 FROM channels_fts WHERE rowid > (SELECT COUNT(*) FROM channels))"
+                val needsRepair = db.query(checkDocuments).use { it.moveToFirst() && it.getInt(0) != 0 }
+                if (needsRepair) db.execSQL(DELETE_SUPERSEDED_SEARCH_ROWS)
+            }
+        }
+
     private val sourcePublicationMigration =
         object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -36,6 +48,7 @@ object DatabaseModule {
                 CatalogueMigration,
                 PlaylistIdentityMigration,
                 sourcePublicationMigration,
+                searchIndexMigration,
             ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 

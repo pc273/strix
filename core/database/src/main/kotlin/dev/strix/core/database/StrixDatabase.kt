@@ -21,7 +21,7 @@ import dev.strix.core.database.entity.EpgProgrammeEntity
         EpgProgrammeEntity::class,
         dev.strix.core.database.entity.StagedProgramme::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class StrixDatabase : RoomDatabase() {
