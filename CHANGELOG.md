@@ -18,6 +18,14 @@
 - After at least 20 seconds in standby or away from Strix, a playing, seekable live channel catches up while leaving room for your adaptive buffer. Paused programmes stay paused, and on-demand videos resume where you left them.
 - Start a healthy grouped IPTV channel before looking up its other sources. A remembered working source keeps its priority, and an intentionally paused stream waits for resume before retrying.
 - On TV, press Back to erase the last digit of a channel number. Erasing the final digit cancels the tune and keeps you on the current screen.
+- On TV, quick CH+ and CH− presses now advance in the order you press them. Returning to the list or entering a channel number clears pending steps.
+- Reuse channel names when refining a TV search in Favourites or a custom group. Results keep their original group numbers and load as you browse.
+- Reduce lookup time for CH+, CH−, and keypad tuning in All Channels. Tuning a saved library channel by its assigned number can start before its list position is known.
+- On TV, channel keys reuse recent favourite positions. After playback settles, the list prepares one page around the current channel and loads more rows as you browse.
+- Start fullscreen playback from the last watched or first available member of a saved group before loading its channel list.
+- After tuning from the TV guide, channel keys and Back follow the selected channel. A guide selection within the active saved group keeps its group order.
+- TV search shows when there are no matches.
+- Fetch the first guide after setup and settled playback.
 
 - Match XMLTV programmes by channel ID or an unambiguous channel name when IPTV and guide providers use different IDs.
 - Turn off programme guide downloads and lookups while keeping the guide URL saved.

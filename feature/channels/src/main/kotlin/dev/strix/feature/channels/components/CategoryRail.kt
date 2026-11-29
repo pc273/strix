@@ -21,6 +21,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.focus.focusRing
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.feature.channels.ChannelsViewModel
 import dev.strix.feature.channels.R
 
 /**
@@ -51,7 +52,7 @@ fun CategoryRail(
         }
         items(categories) { category ->
             CategoryChip(
-                label = category,
+                label = if (category == ChannelsViewModel.FAVOURITES) stringResource(R.string.channels_category_favourites) else category,
                 selected = selected == category,
                 onClick = { onSelect(category) },
                 modifier = if (category == activeCategory && activeFocus != null) Modifier.focusRequester(activeFocus) else Modifier,

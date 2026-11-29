@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,11 +35,13 @@ import dev.strix.feature.channels.state.ChannelsIntent
 import dev.strix.feature.channels.state.ChannelsUiState
 import dev.strix.feature.channels.state.PendingLanding
 import dev.strix.feature.channels.state.ScreenMode
+import dev.strix.feature.channels.zap.ChannelStepQueue
 import dev.strix.feature.channels.zap.KeypadZapController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +92,7 @@ class ChannelsViewModel
         private val credentialStore: CredentialStore,
         private val addonClient: AddonClient,
         val preferences: TvPreferences,
+        @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     ) : ViewModel() {
         private val controller = StreamPlaybackController(
             playerFactory.createPreview(smoothStartup = true),
@@ -104,8 +109,10 @@ class ChannelsViewModel
         /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
 
+        private val channelSteps = ChannelStepQueue(viewModelScope, ::stepChannel)
+
         /** Deterministic keypad entry; commits straight to [zap] on the VM scope. */
-        val keypad = KeypadZapController(viewModelScope, onCommit = ::zap)
+        val keypad = KeypadZapController(viewModelScope, onEntryStarted = ::cancelChannelSteps, onCommit = ::zap)
 
         /** The channel a typed-but-uncommitted keypad number points at, for the OSD hint. */
         val keypadPreview: StateFlow<String?> =
@@ -118,7 +125,7 @@ class ChannelsViewModel
                     } else {
                         flow {
                             val channel =
-                                savedChannelByNumber(selectedCategory.value, number)
+                                savedChannelByNumber(navigationCategory(), number)
                                     ?: channelRepository.channelByNumber(number)
                             emit(channel?.label)
                         }
@@ -170,42 +177,124 @@ class ChannelsViewModel
                 mutableLanding.value = null
             }
         }
-        // One active group only; invalidate on catalogue refresh, membership or library change.
-        private data class GroupCache(val ids: List<String>, val revision: Int, val library: List<Channel>, val rows: List<Channel>)
-        private var groupCache: GroupCache? = null
-        private suspend fun savedChannels(category: String?): List<Channel> {
-            val ids = if (category == FAVOURITES) favouriteIds.value else customGroups.firstOrNull { it.key == category }?.ids.orEmpty()
-            val revision = catalogueRevision.value
-            val saved = library.value
-            groupCache?.takeIf { it.ids == ids && it.revision == revision && it.library === saved }?.let { return it.rows }
-            val indexed = saved.associateBy { it.id }
+        private fun savedIds(category: String?): List<String> =
+            if (category == FAVOURITES) {
+                favouriteIds.value
+            } else {
+                customGroups.firstOrNull { it.key == category }?.ids.orEmpty()
+            }
+
+        private suspend fun loadSavedMembers(ids: List<String>): List<Channel> {
+            val indexed = library.value.associateBy { it.id }
             val requested = ids.map(::ChannelId)
             val imported = channelRepository.channelsByIds(requested.filterNot(indexed::containsKey))
-            val members = requested.asSequence().mapNotNull { id -> indexed[id] ?: imported[id] }.distinctBy { it.id }
-            val rows = ChannelNumbers.forGroup(members)
-            groupCache = GroupCache(ids, revision, saved, rows)
-            return rows
+            return requested.mapNotNull { indexed[it] ?: imported[it] }.distinctBy { it.id }
         }
 
-        private suspend fun savedChannelByNumber(
+        private var catalogueOutsideHome = false
+
+        private fun navigationCategory(): String? =
+            selectedCategory.value.takeUnless { mode.value == ScreenMode.Fullscreen && catalogueOutsideHome }
+
+        private fun openSavedMember(
+            member: SavedGroupTune,
+            startup: Boolean = false,
+        ) {
+            val index = member.index
+            openFullscreen(member.channel.copy(customRemoteNumber = index?.plus(1) ?: 0), index, startupTune = startup)
+        }
+
+        suspend fun resolveGroupLanding(landing: PendingLanding) {
+            val category = selectedCategory.value
+            if (!isSavedGroup(category)) return
+            val target = ChannelId(landing.channelId)
+            val index = memberIndex(category).positionOf(target)
+            if (mutableLanding.value !== landing) return
+            if (index != null && focusedChannel.value?.id == target) {
+                focusedChannel.value = focusedChannel.value?.copy(customRemoteNumber = index + 1)
+            }
+            mutableLanding.value = index?.let { landing.copy(index = it) }
+        }
+
+        private data class IndexedGroup(
+            val ids: List<String>,
+            val revision: Int,
+            val library: List<Channel>,
+            val local: Map<ChannelId, Channel>,
+            val index: SavedMemberIndex,
+            val search: SavedGroupSearch,
+        )
+
+        private var indexedGroup: IndexedGroup? = null
+
+        private fun memberIndex(category: String?): SavedMemberIndex = indexedGroup(category).index
+
+        private fun indexedGroup(category: String?): IndexedGroup {
+            val ids = savedIds(category)
+            val revision = catalogueRevision.value
+            val saved = library.value
+            indexedGroup?.let {
+                if (it.ids == ids && it.revision == revision && it.library === saved) return it
+            }
+            val local = saved.associateBy { it.id }
+            val index =
+                SavedMemberIndex(ids) { batch ->
+                    val (localIds, imported) = batch.map(::ChannelId).partition(local::containsKey)
+                    channelRepository.resolvedChannelIds(imported) + localIds.associateWith { it }
+                }
+            val search = SavedGroupSearch(index, { local[it]?.label }, channelRepository::getChannelLabels)
+            return IndexedGroup(ids, revision, saved, local, index, search).also { indexedGroup = it }
+        }
+
+        private suspend fun savedGroupPages(
             category: String?,
-            number: Int,
-        ): Channel? =
-            if (category != null && isSavedGroup(category)) savedChannels(category).getOrNull(number - 1) else null
+            query: String,
+        ): Flow<PagingData<Channel>> {
+            val group = indexedGroup(category)
+            val local = group.local
+            return withContext(Dispatchers.Default) {
+                val members = group.index.all()
+                val matches = query.takeUnless { it.isBlank() }?.let { group.search.matchingPositions(it) }
+                val focusedId = focusedChannel.value?.id?.takeIf { matches == null }
+                val position = focusedId?.let { group.index.positionOf(it) } ?: 0
+                Pager(
+                    config =
+                        PagingConfig(
+                            pageSize = SAVED_PAGE_SIZE,
+                            initialLoadSize = SAVED_PAGE_SIZE,
+                            prefetchDistance = SAVED_PAGE_SIZE / 4,
+                            maxSize = SAVED_PAGE_SIZE * 4,
+                            jumpThreshold = SAVED_PAGE_SIZE,
+                        ),
+                    initialKey = (position - SAVED_PAGE_SIZE / 2).coerceAtLeast(0),
+                ) {
+                    SavedGroupPagingSource(members, matches) { ids ->
+                        val imported = channelRepository.channelsByIds(ids.filterNot(local::containsKey))
+                        ids.mapNotNull { id -> (local[id] ?: imported[id])?.let { id to it } }.toMap()
+                    }
+                }.flow
+            }
+        }
+
+        private suspend fun savedChannelByNumber(category: String?, number: Int): Channel? {
+            if (!isSavedGroup(category) || number !in 1..savedIds(category).size) return null
+            val id = memberIndex(category).at(number - 1) ?: return null
+            return lookup(id.value)?.copy(customRemoteNumber = number)
+        }
 
         fun saveAddon(channel: Channel, favourite: Boolean): Boolean {
             if (channel.streamUrl.startsWith("addon:")) {
                 val next = (library.value + channel).distinctBy { it.id }
-                if (next.size > 500) { addonMessage.value = "Addon library is full"; return false }
+                if (next.size > 500) { addonMessage.value = context.getString(R.string.menu_library_full); return false }
                 preferences.library = next
                 library.value = next
             }
             if (favourite && channel.id.value !in favouriteIds.value) {
-                if (favouriteIds.value.size >= 5000) { addonMessage.value = "Favourites are full"; return false }
+                if (favouriteIds.value.size >= 5000) { addonMessage.value = context.getString(R.string.menu_fav_full); return false }
                 val next = favouriteIds.value + channel.id.value
                 preferences.favourites = next; favouriteIds.value = next
             }
-            addonMessage.value = "Saved"
+            addonMessage.value = context.getString(R.string.menu_saved)
             return true
         }
         fun toggleChannelFavourite(channel: Channel) {
@@ -213,7 +302,7 @@ class ChannelsViewModel
             if (id in favouriteIds.value) {
                 val next = favouriteIds.value - id
                 preferences.favourites = next; favouriteIds.value = next
-                addonMessage.value = "Removed from Favourites"
+                addonMessage.value = context.getString(R.string.menu_removed)
             } else saveAddon(channel, true)
         }
         private fun saveGroups(next: List<ChannelGroup>) {
@@ -223,21 +312,21 @@ class ChannelsViewModel
         }
         fun createGroup(name: String): Boolean = runCatching {
             saveGroups(customGroups + ChannelGroup(name.trim(), emptyList()))
-        }.onFailure { addonMessage.value = "Invalid or duplicate group name" }.isSuccess
+        }.onFailure { addonMessage.value = context.getString(R.string.menu_invalid_group) }.isSuccess
         fun toggleGroup(channel: Channel, key: String) {
             val group = customGroups.firstOrNull { it.key == key } ?: return
             val id = channel.id.value
             val next = customGroups.map { if (it.key != key) it else it.copy(ids = if(id in group.ids) group.ids - id else group.ids + id) }
-            if (runCatching { ChannelGroupRules.validate(next) }.isFailure) { addonMessage.value = "Group limit reached"; return }
+            if (runCatching { ChannelGroupRules.validate(next) }.isFailure) { addonMessage.value = context.getString(R.string.menu_group_limit); return }
             if (id !in group.ids && !saveAddon(channel, false)) return
-            saveGroups(next); addonMessage.value = "Group updated"
+            saveGroups(next); addonMessage.value = context.getString(R.string.menu_group_updated)
         }
         fun setChannelNumber(channel: Channel, text: String): Boolean {
             val key = ChannelNumbers.key(channel)
             val next = runCatching { if(text.isBlank()) preferences.channelNumbers - key else ChannelNumbers.assign(preferences.channelNumbers,key,text.toInt()) }
-                .getOrElse { addonMessage.value = "Enter an unused number from 1 to 99999"; return false }
+                .getOrElse { addonMessage.value = context.getString(R.string.menu_invalid_number); return false }
             if (!saveAddon(channel,false)) return false
-            preferences.channelNumbers = next; catalogueRevision.value++; addonMessage.value = "Number saved"; return true
+            preferences.channelNumbers = next; catalogueRevision.value++; addonMessage.value = context.getString(R.string.menu_number_saved); return true
         }
         suspend fun findLocalChannels(text: String): List<Channel> {
             if(text.isBlank()) return emptyList()
@@ -248,13 +337,13 @@ class ChannelsViewModel
             val old = preferences.sourceGroups
             val a = anchor.id.value
             val incoming = ChannelSources.owner(other.id.value, old)
-            if (ChannelSources.owner(a,old) != a || incoming == a) { addonMessage.value = "Already merged or choose the primary channel"; return false }
+            if (ChannelSources.owner(a,old) != a || incoming == a) { addonMessage.value = context.getString(R.string.menu_already_merged); return false }
             val replaced = ChannelSources.members(incoming,old)
             val updated = (old - incoming) + (a to (ChannelSources.members(a,old) + replaced).distinct())
             val saved = (library.value + listOf(anchor,other).filter { it.id.value.startsWith("addon:") }).distinctBy { it.id }
             fun remap(ids: List<String>) = ids.map { if(it in replaced) a else it }.distinct()
             val nextGroups = customGroups.map { it.copy(ids = remap(it.ids)) }
-            if(runCatching { ChannelSources.validate(updated); ChannelGroupRules.validate(nextGroups); require(saved.size <= 500) }.isFailure) { addonMessage.value = "Merge limit reached"; return false }
+            if(runCatching { ChannelSources.validate(updated); ChannelGroupRules.validate(nextGroups); require(saved.size <= 500) }.isFailure) { addonMessage.value = context.getString(R.string.menu_merge_limit); return false }
             val numbers = preferences.channelNumbers
             // Preserve the anchor number; remove the explicitly selected alternate's assignment.
             val keys = (listOf(ChannelNumbers.key(other)) + replaced.filter { it.startsWith("addon:") }.map { "i:$it" }).toSet() - ChannelNumbers.key(anchor)
@@ -263,7 +352,7 @@ class ChannelsViewModel
             val fav = remap(favouriteIds.value); preferences.favourites = fav; favouriteIds.value = fav
             saveGroups(nextGroups)
             if(preferences.lastId?.let { it in replaced } == true) preferences.lastId = a
-            catalogueRevision.value++; addonMessage.value = "Sources merged"; return true
+            catalogueRevision.value++; addonMessage.value = context.getString(R.string.menu_sources_merged); return true
         }
 
         internal data class SavedSourceRow(
@@ -279,7 +368,7 @@ class ChannelsViewModel
             val ids = groups[anchor] ?: return emptyList()
             return ids.map { id ->
                 val member = if (id == channel.id.value) channel else lookup(id)
-                SavedSourceRow(id, member?.name ?: "Unavailable source", member?.streamUrl, id == anchor)
+                SavedSourceRow(id, member?.name ?: context.getString(R.string.menu_unavailable_source), member?.streamUrl, id == anchor)
             }
         }
         fun editSourceOrder(channel: Channel, id: String, delta: Int?, remove: Boolean = false): Boolean {
@@ -296,7 +385,7 @@ class ChannelsViewModel
             val updated = if (ids.size < 2) old - anchor else old + (anchor to ids.toList())
             if (runCatching { ChannelSources.validate(updated) }.isFailure) return false
             preferences.sourceGroups = updated; catalogueRevision.value++
-            addonMessage.value = "Playback sources updated"; return true
+            addonMessage.value = context.getString(R.string.menu_sources_updated); return true
         }
         fun removeAddon(channel: Channel) {
             if (preferences.lastId == channel.id.value) preferences.lastId = null
@@ -309,9 +398,13 @@ class ChannelsViewModel
             preferences.sourceGroups = (preferences.sourceGroups - channel.id.value).mapValues { (_, ids) -> ids - channel.id.value }.filterValues { it.size >= 2 }
             catalogueRevision.value++
         }
-        fun playAuto(channel: Channel) {
+
+        fun playAuto(
+            channel: Channel,
+            reselectSources: Boolean = false,
+        ) {
             stopAddonBrowse()
-            openFullscreen(channel, 0)
+            openFullscreen(channel, 0, reselectSources = reselectSources)
             mutableLanding.value = null
         }
         fun toggleFavourite() {
@@ -332,13 +425,39 @@ class ChannelsViewModel
             mutableEpgEnabled.value = enabled
         }
 
+        private val guideMessage = MutableStateFlow<Int?>(null)
+        val guideStatus = guideMessage.asStateFlow()
+        private var manualGuideJob: Job? = null
+
         fun refreshEpg(url: String) {
-            preferences.epgUrl = url.trim()
-            if (!preferences.epgEnabled) return
-            viewModelScope.launch {
-                epgRepository.refresh()
-                guideRevision.value++
+            val value = url.trim()
+            if (value.isNotEmpty() && runCatching { dev.strix.core.data.sync.ConfigSync.validateUrl(value) }.isFailure) {
+                guideMessage.value = R.string.guide_invalid_url
+                return
             }
+            guideRefreshJob?.cancel()
+            manualGuideJob?.cancel()
+            preferences.epgUrl = value
+            guideMessage.value = R.string.guide_url_saved
+            if (!preferences.epgEnabled) return
+            val pending = preferences.pendingGuideRefresh
+            manualGuideJob = viewModelScope.launch {
+                guideMessage.value = R.string.guide_refreshing
+                if (epgRepository.refresh()) {
+                    preferences.finishGuideRefresh(pending)
+                    guideRevision.value++
+                    guideMessage.value = R.string.guide_updated
+                } else {
+                    guideMessage.value = R.string.guide_failed
+                }
+            }
+        }
+
+        fun onProgrammeInfo() {
+            if (!epgEnabled.value) return
+            val now = System.currentTimeMillis() / 1000
+            val guide = previewEpg.value
+            if ((guide?.current?.endEpochSec ?: 0L) <= now) guideRevision.value++
         }
         fun searchAddons(text: String) {
             if (text.isBlank()) return
@@ -347,7 +466,7 @@ class ChannelsViewModel
             addonResults.value = emptyList()
             streamChoices.value = emptyList()
             addonBusy.value = true
-            addonMessage.value = "Searching…"
+            addonMessage.value = context.getString(R.string.menu_searching)
             addonJob = viewModelScope.launch {
                 try {
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
@@ -368,11 +487,11 @@ class ChannelsViewModel
                             if (generation == addonGeneration) {
                                 result.forEach { found[it.id] = it }
                                 addonResults.value = found.values.toList()
-                                if (found.isNotEmpty()) addonMessage.value = "Choose a channel · searching remaining addons"
+                                if (found.isNotEmpty()) addonMessage.value = context.getString(R.string.menu_search_continues)
                             }
                         } }
                     }
-                    if (generation == addonGeneration) addonMessage.value = if (found.isEmpty()) "No matching live catalogue items" else "Choose a channel"
+                    if (generation == addonGeneration) addonMessage.value = if (found.isEmpty()) context.getString(R.string.menu_no_matches) else context.getString(R.string.menu_choose_channel)
                 } finally { if (generation == addonGeneration) addonBusy.value = false }
             }
         }
@@ -392,13 +511,13 @@ class ChannelsViewModel
             streamChoices.value = emptyList()
             if (reference == null && !keepSourceList) playbackSources.value = emptyList()
             addonBusy.value = true
-            addonMessage.value = if(reference==null) "Loading sources…" else "Loading streams…"
+            addonMessage.value = if(reference==null) context.getString(R.string.menu_loading_sources) else context.getString(R.string.menu_loading_streams)
             addonJob = viewModelScope.launch {
                 try {
                     val config = credentialStore.current() as? StreamSourceConfig.Combined
                     if(reference==null){
                         playbackSources.value = ChannelSources.sources(channel,preferences.sourceGroups,library.value,channelRepository,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)
-                        addonMessage.value = "${playbackSources.value.size} sources · choose one"
+                        addonMessage.value = context.getString(R.string.menu_source_count, playbackSources.value.size)
                         return@launch
                     }
                     val refs = listOf(reference)
@@ -413,18 +532,19 @@ class ChannelsViewModel
                         if (generation != addonGeneration) return@launch
                         options.forEach { if (found.size < 120) found.putIfAbsent(it.url to it.headers,it) }
                         streamChoices.value = found.values.toList()
-                        addonMessage.value = "${found.size} streams · loading remaining sources"
+                        addonMessage.value = context.getString(R.string.menu_stream_count, found.size)
                     }
-                    addonMessage.value = if (streamChoices.value.isEmpty()) "No compatible direct HTTP streams" else "Choose a stream"
+                    addonMessage.value = if (streamChoices.value.isEmpty()) context.getString(R.string.menu_no_streams) else context.getString(R.string.menu_choose_stream)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    addonMessage.value = "Could not load streams"
+                    addonMessage.value = context.getString(R.string.menu_load_failed)
                 } finally { if (generation == addonGeneration) addonBusy.value = false }
             }
         }
         fun stopAddonBrowse() { addonGeneration++; addonJob?.cancel(); addonBusy.value = false }
         fun focused(): Channel? = focusedChannel.value
         fun playSource(channel: Channel, reference: String) {
+            cancelChannelSteps()
             stopAddonBrowse()
             focusedChannel.value = channel
             playingId.value = channel.id
@@ -443,6 +563,7 @@ class ChannelsViewModel
             }, onWorking = { preferences.remember(channel,it) })
         }
         fun playChoice(channel: Channel, option: PlaybackOption) {
+            cancelChannelSteps()
             stopAddonBrowse()
             focusedChannel.value = channel
             playingId.value = channel.id
@@ -451,35 +572,74 @@ class ChannelsViewModel
             mutableMode.value = ScreenMode.Fullscreen
             controller.play("manual:${channel.id.value}:${option.hashCode()}", { PlaybackReferences(listOf(option.url)) }, { listOf(option) })
         }
+
         fun cycleChannel(forward: Boolean) {
-            viewModelScope.launch {
-                val current = focusedChannel.value ?: return@launch
-                val fav = if (isSavedGroup(selectedCategory.value)) savedChannels(selectedCategory.value) else emptyList()
-                val target = if (fav.isNotEmpty()) {
-                    val pos = fav.indexOfFirst { it.id == current.id }
-                    val next = pos + if (forward) 1 else -1
-                    fav.getOrNull(next) ?: if (cycle.value) (if (forward) fav.first() else fav.last()) else null
-                } else {
-                    val next = if (forward) channelRepository.nextChannel(current.id) else channelRepository.previousChannel(current.id)
-                    next ?: if (cycle.value) {
-                        if (forward) pagingRepository.firstChannel() else pagingRepository.lastChannel()
-                    } else null
-                } ?: return@launch
-                val currentCategory = selectedCategory.value
-                val index = when {
-                    fav.isNotEmpty() -> fav.indexOfFirst { it.id == target.id }
-                    homeListVisibility.value.allChannels -> {
-                        selectedCategory.value = null
-                        target.channelNumber - 1
-                    }
-                    currentCategory != null && currentCategory == target.category -> channelRepository.positionInCategory(currentCategory, target.id)
-                    else -> -1
-                }
-                query.value = ""
-                openFullscreen(target, index.coerceAtLeast(0))
-                if (index < 0) mutableLanding.value = null
+            if (foreground.value && mode.value == ScreenMode.Fullscreen && keypad.input.value.isEmpty()) {
+                channelSteps.enqueue(forward)
             }
         }
+
+        private fun cancelChannelSteps() = channelSteps.cancel()
+
+        private suspend fun nextSavedChannel(
+            group: SavedMemberIndex,
+            current: ChannelId,
+            forward: Boolean,
+        ): Channel? {
+            val position = group.positionOf(current) ?: -1
+            var next = position + if (forward) 1 else -1
+            var id = group.at(next)
+            if (id == null) {
+                if (!cycle.value) return null
+                next = if (forward) 0 else group.all().lastIndex
+                id = group.at(next) ?: return null
+            }
+            return lookup(id.value)?.copy(customRemoteNumber = next + 1)
+        }
+
+        private suspend fun nextCatalogueChannel(
+            current: ChannelId,
+            forward: Boolean,
+        ): Channel? {
+            val next =
+                if (forward) {
+                    channelRepository.nextChannel(current)
+                } else {
+                    channelRepository.previousChannel(current)
+                }
+            if (next != null || !cycle.value) return next
+            return if (forward) pagingRepository.firstChannel() else pagingRepository.lastChannel()
+        }
+
+        private suspend fun stepChannel(forward: Boolean) {
+            val current = focusedChannel.value?.id ?: return
+            val category = navigationCategory()
+            val group = if (isSavedGroup(category)) memberIndex(category).takeIf { it.at(0) != null } else null
+            val target =
+                if (group != null) {
+                    nextSavedChannel(group, current, forward)
+                } else {
+                    nextCatalogueChannel(current, forward)
+                } ?: return
+            val showAllChannels = group == null && homeListVisibility.value.allChannels
+            val index =
+                when {
+                    group != null -> target.remoteNumber - 1
+                    showAllChannels -> target.channelNumber - 1
+                    category != null && category == target.category ->
+                        channelRepository.positionInCategory(category, target.id)
+                    else -> -1
+                }
+            currentCoroutineContext().ensureActive()
+            if (showAllChannels) selectedCategory.value = null
+            query.value = ""
+            showFullscreen(target, index.coerceAtLeast(0))
+            if (index < 0) {
+                catalogueOutsideHome = true
+                mutableLanding.value = null
+            }
+        }
+
         private val refreshing = MutableStateFlow(false)
 
         // Holds a @StringRes id (resolved by the screen) so the VM stays free of Context.
@@ -493,9 +653,6 @@ class ChannelsViewModel
 
         /** Set after a zap/open; the screen scrolls + focuses the row, then [consumeLanding]. */
         val pendingLanding: StateFlow<PendingLanding?> = mutableLanding.asStateFlow()
-
-        @Volatile
-        private var highestNumber = 0
 
         val uiState: StateFlow<ChannelsUiState> =
             combine(query, selectedCategory, refreshing, errorRes) { query, category, refreshing, errorRes ->
@@ -516,7 +673,7 @@ class ChannelsViewModel
 
         val pagedChannels: Flow<PagingData<Channel>> =
             combine(
-                query.debounce(SEARCH_DEBOUNCE_MS).distinctUntilChanged(),
+                query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
                 selectedCategory, favouriteIds, catalogueRevision, library,
             ) { query, category, _, _, _ -> query to category }
                 .combine(homeListVisibility) { (text, category), visibility -> Triple(text, category, visibility) }
@@ -524,7 +681,7 @@ class ChannelsViewModel
                     when {
                         category == null && !visibility.allChannels -> flowOf(PagingData.empty())
                         category == FAVOURITES && !visibility.favourites -> flowOf(PagingData.empty())
-                        isSavedGroup(category) -> flow { emit(PagingData.from(savedChannels(category).filter { it.label.contains(query, ignoreCase = true) })) }
+                        isSavedGroup(category) -> savedGroupPages(category, query)
                         else -> pagingRepository.pagedChannels(query.ifBlank { null }, category)
                     }
                 }.cachedIn(viewModelScope)
@@ -565,26 +722,13 @@ class ChannelsViewModel
         init {
             viewModelScope.launch {
                 try {
-                    highestNumber = channelRepository.channelCount()
-                    if (highestNumber == 0) credentialStore.current()?.let { refresh(it) }
-                    val visibility = homeListVisibility.value
-                    val startup = preferences.startupGroup?.takeIf { isCustom(it) }
-                        ?: FAVOURITES.takeIf { preferences.startFavourites && visibility.favourites }
-                    val startupRows = if (startup != null) savedChannels(startup) else emptyList()
-                    val category = startup.takeIf { startupRows.isNotEmpty() } ?: defaultHomeCategory(visibility)
-                    selectedCategory.value = category
-                    if (preferences.startupFullscreen) {
-                        val group = if (category == startup) startupRows else if (category != null) savedChannels(category) else emptyList()
-                        val saved = preferences.lastId?.let { lookup(it) }
-                        val target = if (group.isNotEmpty()) group.firstOrNull { it.id == saved?.id } ?: group.first()
-                            else saved ?: pagingRepository.firstChannel()
-                        if (target != null) {
-                            val index = if (group.isNotEmpty()) group.indexOf(target) else target.channelNumber - 1
-                            openFullscreen(target, index.coerceAtLeast(0), startupTune = true)
-                            if (group.isEmpty() && !visibility.allChannels) mutableLanding.value = null
-                        }
-                    }
+                    tuneSavedStartup()
                 } finally { starting.value = false }
+                if (channelRepository.channelCount() == 0) {
+                    credentialStore.current()?.let { refresh(it, resumeStartup = true) }
+                } else {
+                    schedulePendingGuide()
+                }
             }
             // Drive the side-preview stream from the settled focus, but only while
             // browsing — in fullscreen the same player is already showing the channel.
@@ -601,7 +745,38 @@ class ChannelsViewModel
             }
         }
 
-        private fun playChannel(channel: Channel, explicitTune: Boolean = false, startupTune: Boolean = false) {
+        private suspend fun tuneSavedStartup() {
+            val visibility = homeListVisibility.value
+            val startup = preferences.startupGroup?.takeIf { isCustom(it) }
+                ?: FAVOURITES.takeIf { preferences.startFavourites && visibility.favourites }
+            val lastId = preferences.lastId
+            val fullscreen = preferences.startupFullscreen
+            val last = if (fullscreen) lastId?.let { lookup(it) } else null
+            var member = savedGroupStartup(savedIds(startup), last, lastId, ::loadSavedMembers)
+            val category = startup.takeIf { member != null } ?: defaultHomeCategory(visibility)
+            selectedCategory.value = category
+            if (fullscreen) {
+                if (member == null && category != null && category != startup) {
+                    member = savedGroupStartup(savedIds(category), last, lastId, ::loadSavedMembers)
+                }
+                if (member != null) {
+                    openSavedMember(member, startup = true)
+                } else {
+                    val target = last ?: pagingRepository.firstChannel()
+                    if (target != null) {
+                        openFullscreen(target, (target.channelNumber - 1).coerceAtLeast(0), startupTune = true)
+                        if (!visibility.allChannels) mutableLanding.value = null
+                    }
+                }
+            }
+        }
+
+        private fun playChannel(
+            channel: Channel,
+            explicitTune: Boolean = false,
+            startupTune: Boolean = false,
+            reselectSources: Boolean = false,
+        ) {
             playingId.value = channel.id
             controller.play(channel.id.value,
                 references = {
@@ -621,6 +796,7 @@ class ChannelsViewModel
                 onWorking = { preferences.remember(channel, it) },
                 explicitTune = explicitTune,
                 startupTune = startupTune,
+                reselectSources = reselectSources,
             )
         }
 
@@ -644,18 +820,31 @@ class ChannelsViewModel
         /** Opens [channel] fullscreen from a focused row at [listIndex] (for return landing). */
         fun openFullscreen(
             channel: Channel,
-            listIndex: Int,
+            listIndex: Int?,
             startupTune: Boolean = false,
+            reselectSources: Boolean = false,
         ) {
+            cancelChannelSteps()
+            showFullscreen(channel, listIndex, startupTune, reselectSources)
+        }
+
+        private fun showFullscreen(
+            channel: Channel,
+            listIndex: Int?,
+            startupTune: Boolean = false,
+            reselectSources: Boolean = false,
+        ) {
+            catalogueOutsideHome = false
             focusedChannel.value = channel
             if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
             mutableLanding.value = PendingLanding(listIndex, channel.id.value)
-            playChannel(channel, explicitTune = true, startupTune = startupTune)
+            playChannel(channel, explicitTune = true, startupTune = startupTune, reselectSources = reselectSources)
             mutableMode.value = ScreenMode.Fullscreen
         }
 
         /** Returns to the list; the preview keeps playing the focused channel. */
         fun exitFullscreen() {
+            cancelChannelSteps()
             mutableMode.value = ScreenMode.Browsing
         }
 
@@ -670,6 +859,7 @@ class ChannelsViewModel
 
         fun onAppPaused() {
             foreground.value = false
+            cancelChannelSteps()
             controller.pause()
         }
 
@@ -683,8 +873,9 @@ class ChannelsViewModel
          * Keep the target's row position so Back can restore focus from fullscreen.
          */
         fun zap(number: Int) {
+            cancelChannelSteps()
             viewModelScope.launch {
-                val current = selectedCategory.value
+                val current = navigationCategory()
                 val saved = savedChannelByNumber(current, number)
                 if (saved != null) {
                     query.value = ""
@@ -693,41 +884,55 @@ class ChannelsViewModel
                 }
                 val target = channelRepository.channelByNumber(number) ?: return@launch
                 if (target.channelNumber <= 0) {
-                    val group = if (homeListVisibility.value.favourites && target.id.value in favouriteIds.value) FAVOURITES
-                        else customGroups.firstOrNull { target.id.value in it.ids }?.key
+                    val group =
+                        if (homeListVisibility.value.favourites && target.id.value in favouriteIds.value) {
+                            FAVOURITES
+                        } else {
+                            customGroups.firstOrNull { target.id.value in it.ids }?.key
+                        }
                     if (group != null) {
                         selectedCategory.value = group
                         query.value = ""
-                        val rows = savedChannels(group)
-                        val index = rows.indexOfFirst { it.id == target.id }
-                        openFullscreen(rows.getOrNull(index) ?: target, index.coerceAtLeast(0))
+                        val channel = library.value.firstOrNull { it.id == target.id } ?: target
+                        val index = 0.takeIf { savedIds(group).firstOrNull() == channel.id.value }
+                        openSavedMember(SavedGroupTune(channel, index))
                     } else {
                         openFullscreen(target, 0)
                         mutableLanding.value = null
                     }
                     return@launch
                 }
-                val fav = if (isSavedGroup(current)) savedChannels(current) else emptyList()
-                val leaveCategory = current != null && if (isSavedGroup(current)) fav.none { it.id == target.id } else target.category != current
-                if (!homeListVisibility.value.allChannels && (current == null || leaveCategory)) {
-                    query.value = ""
-                    openFullscreen(target, 0)
-                    mutableLanding.value = null
-                    return@launch
+                tuneCatalogueChannel(target, current)
+            }
+        }
+
+        fun tuneFromGuide(channel: Channel) {
+            cancelChannelSteps()
+            stopAddonBrowse()
+            viewModelScope.launch { tuneCatalogueChannel(channel, navigationCategory()) }
+        }
+
+        private suspend fun tuneCatalogueChannel(
+            channel: Channel,
+            category: String?,
+        ) {
+            query.value = ""
+            if (isSavedGroup(category)) {
+                val member = findSavedMember(savedIds(category), channel, null, ::loadSavedMembers)
+                if (member != null) {
+                    openSavedMember(member)
+                    return
                 }
-                val newCategory = if (leaveCategory) null else current
-                val index =
-                    if (newCategory == null) {
-                        (target.channelNumber - 1).coerceAtLeast(0)
-                    } else if (isSavedGroup(newCategory)) {
-                        fav.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
-                    } else {
-                        channelRepository.positionInCategory(newCategory, target.id)
-                    }
-                if (newCategory != current) selectedCategory.value = newCategory
-                query.value = ""
-                val numbered = if (isSavedGroup(newCategory)) fav.getOrNull(index) ?: target else target
-                openFullscreen(numbered, index)
+            }
+            if (category != null && channel.category == category && !isSavedGroup(category)) {
+                openFullscreen(channel, channelRepository.positionInCategory(category, channel.id))
+            } else if (homeListVisibility.value.allChannels) {
+                selectedCategory.value = null
+                openFullscreen(channel, (channel.channelNumber - 1).coerceAtLeast(0))
+            } else {
+                openFullscreen(channel, 0)
+                catalogueOutsideHome = true
+                mutableLanding.value = null
             }
         }
 
@@ -736,16 +941,17 @@ class ChannelsViewModel
             viewModelScope.launch { credentialStore.current()?.let { refresh(it) } }
         }
 
-        private fun refresh(source: StreamSourceConfig) {
+        private fun refresh(source: StreamSourceConfig, resumeStartup: Boolean = false) {
             if (refreshing.value) return
             viewModelScope.launch {
                 refreshing.value = true
                 errorRes.value = null
                 when (channelRepository.refreshFrom(source)) {
                     is StrixResult.Success -> {
-                        highestNumber = channelRepository.channelCount()
                         catalogueRevision.value++
-                        if (epgEnabled.value) launch { refreshGuideAfterImport() }
+                        if (resumeStartup && mode.value == ScreenMode.Browsing && focusedChannel.value == null) tuneSavedStartup()
+                        preferences.requestGuideRefresh()
+                        schedulePendingGuide()
                     }
                     is StrixResult.Failure -> errorRes.value = R.string.channels_refresh_failed
                 }
@@ -753,7 +959,15 @@ class ChannelsViewModel
             }
         }
 
-        private suspend fun refreshGuideAfterImport() {
+        private var guideRefreshJob: Job? = null
+
+        private fun schedulePendingGuide() {
+            val pending = preferences.pendingGuideRefresh ?: return
+            guideRefreshJob?.cancel()
+            guideRefreshJob = viewModelScope.launch { refreshGuideAfterImport(pending) }
+        }
+
+        private suspend fun refreshGuideAfterImport(pending: String) {
             // Restart the wait if the channel changes, fullscreen stops playing,
             // or the app goes into the background before the download starts.
             val readyToDownload =
@@ -764,8 +978,8 @@ class ChannelsViewModel
                 combine(epgEnabled, readyToDownload, playingId, ::Triple)
                     .debounce { (enabled, ready) -> if (enabled && ready) EPG_INGEST_DELAY_MS else 0L }
                     .first { (enabled, ready) -> !enabled || ready }
-            if (request.first) {
-                epgRepository.refresh()
+            if (request.first && preferences.pendingGuideRefresh == pending && epgRepository.refresh()) {
+                preferences.finishGuideRefresh(pending)
                 guideRevision.value++
             }
         }
@@ -775,6 +989,7 @@ class ChannelsViewModel
         }
 
         companion object {
+            private const val SAVED_PAGE_SIZE = 32
             const val FAVOURITES = "★ Favourites"
             val categoryOrder: Map<String, Int> =
                 ChannelCategory.entries.withIndex().associate { it.value.label to it.index }

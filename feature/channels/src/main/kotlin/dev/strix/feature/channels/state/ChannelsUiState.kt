@@ -29,6 +29,6 @@ enum class ScreenMode { Browsing, Fullscreen }
  */
 @Immutable
 data class PendingLanding(
-    val index: Int,
+    val index: Int?,
     val channelId: String,
 )

@@ -89,6 +89,7 @@ fun FullscreenPlayerScene(
     onBack: () -> Unit,
     onPlayPause: () -> Unit,
     onRetry: () -> Unit,
+    onProgrammeInfo: () -> Unit,
     onChannelStep: (Boolean) -> Unit = {},
     onOptions: () -> Unit = {},
 ) {
@@ -200,7 +201,7 @@ fun FullscreenPlayerScene(
                                     when {
                                         native.eventTime - native.downTime >= 500L -> onOptions()
                                         picture == Picture.Unavailable -> onRetry()
-                                        else -> showOverlay()
+                                        else -> { showOverlay(); onProgrammeInfo() }
                                     }
                                 }
                             }

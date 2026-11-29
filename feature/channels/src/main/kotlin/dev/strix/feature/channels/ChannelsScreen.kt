@@ -55,6 +55,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.feature.channels.R
 import dev.strix.feature.channels.components.CategoryRail
 import dev.strix.feature.channels.components.CenterMessage
@@ -94,8 +95,6 @@ fun ChannelsScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val sourceCounts by viewModel.sourceCounts.collectAsStateWithLifecycle()
-    val categories by viewModel.categories.collectAsStateWithLifecycle()
     val homeLists by viewModel.homeListVisibility.collectAsStateWithLifecycle()
     val previewChannel by viewModel.previewChannel.collectAsStateWithLifecycle()
     val playingChannelId by viewModel.playingChannelId.collectAsStateWithLifecycle()
@@ -138,8 +137,6 @@ fun ChannelsScreen(
     val menuRowFocus = remember { FocusRequester() }
     var returnToMenu by remember { mutableStateOf(false) }
     var returnToSearch by remember { mutableStateOf(false) }
-    val favouriteIds by viewModel.favourites.collectAsStateWithLifecycle()
-    val favouriteSet = remember(favouriteIds) { favouriteIds.toHashSet() }
     var slotRect by remember { mutableStateOf(Rect.Zero) }
     var rootWidth by remember { mutableIntStateOf(0) }
     var rootHeight by remember { mutableIntStateOf(0) }
@@ -217,29 +214,44 @@ fun ChannelsScreen(
         }
     }
 
+    LaunchedEffect(landing, mode, picture) {
+        val target = landing ?: return@LaunchedEffect
+        if (target.index == null &&
+            (mode == ScreenMode.Browsing || picture == StreamPlaybackController.Picture.Playing)
+        ) {
+            viewModel.resolveGroupLanding(target)
+        }
+    }
+
     // After returning from fullscreen (or a zap), scroll the target into view and focus
     // it — event-driven, replacing the old fixed retry loop.
     LaunchedEffect(landing, mode, menu, channels) {
         val target = landing ?: return@LaunchedEffect
         if (mode != ScreenMode.Browsing || menu || channels == null) return@LaunchedEffect
+        val index = target.index ?: return@LaunchedEffect
         val rowPx = with(density) { (ChannelListDefaults.ROW_HEIGHT + ChannelListDefaults.ROW_SPACING).dp.roundToPx() }
         val landed = withTimeoutOrNull(LANDING_TIMEOUT_MS) {
-            snapshotFlow { channels.itemCount }.first { it > target.index }
-            listState.scrollToItem(target.index)
+            snapshotFlow { channels.itemCount }.first { it > index }
+            listState.scrollToItem(index)
             snapshotFlow {
-                target.index < channels.itemCount && channels.peek(target.index)?.id?.value == target.channelId
+                index < channels.itemCount && channels.peek(index)?.id?.value == target.channelId
             }.first { it }
             // Loading replaces placeholder keys and may move the viewport. Position the
             // real row again after its key is available, then wait for its focus node.
             val centerOffset = -((listState.layoutInfo.viewportSize.height - rowPx).coerceAtLeast(0) / 2)
-            listState.scrollToItem(target.index, centerOffset)
+            listState.scrollToItem(index, centerOffset)
             repeat(4) {
                 withFrameNanos { }
                 if (runCatching { landingFocus.requestFocus() }.getOrDefault(false)) return@withTimeoutOrNull true
             }
             false
         }
-        if (landed == true) landedRowId = target.channelId else runCatching { menuFocus.requestFocus() }
+        if (landed == true) {
+            initialFocusDone = true
+            landedRowId = target.channelId
+        } else {
+            runCatching { menuFocus.requestFocus() }
+        }
         viewModel.consumeLanding()
     }
 
@@ -305,6 +317,10 @@ fun ChannelsScreen(
                     .background(StrixPalette.Background)
                     .padding(horizontal = 40.dp, vertical = 28.dp),
         ) {
+            val favouriteIds by viewModel.favourites.collectAsStateWithLifecycle()
+            val favouriteSet = remember(favouriteIds) { favouriteIds.toHashSet() }
+            val categories by viewModel.categories.collectAsStateWithLifecycle()
+            val sourceCounts by viewModel.sourceCounts.collectAsStateWithLifecycle()
             ChannelsHeader(
                 query = state.query,
                 channelCount = channels.itemCount,
@@ -363,6 +379,8 @@ fun ChannelsScreen(
                             CenterMessage(stringResource(R.string.channels_loading))
                         channels.itemCount == 0 && !homeLists.allChannels && state.selectedCategory == null ->
                             CenterMessage(stringResource(R.string.channels_no_home_list))
+                        channels.itemCount == 0 && state.query.isNotBlank() ->
+                            CenterMessage(stringResource(R.string.channels_empty_search))
                         channels.itemCount == 0 && state.selectedCategory != null ->
                             CenterMessage(stringResource(R.string.channels_empty_group))
                         channels.itemCount == 0 ->
@@ -442,9 +460,16 @@ fun ChannelsScreen(
             rootWidth = rootWidth,
             rootHeight = rootHeight,
             focus = fullscreenFocus,
-            onBack = { viewModel.exitFullscreen(); if (landing == null) restoreFocus++ },
+            onBack = {
+                // Start the first browse layout at the tuned row, including when Paging
+                // already warmed a distant page while the list was off screen.
+                landing?.index?.let { listState.requestScrollToItem(it) }
+                viewModel.exitFullscreen()
+                if (landing == null) restoreFocus++
+            },
             onPlayPause = viewModel::togglePlayPause,
             onRetry = viewModel::retryPlayback,
+            onProgrammeInfo = viewModel::onProgrammeInfo,
             onChannelStep = viewModel::cycleChannel,
             onOptions = {
                 if (viewModel.focused() != null) {

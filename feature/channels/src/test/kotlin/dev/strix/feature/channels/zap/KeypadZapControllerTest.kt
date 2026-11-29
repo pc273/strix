@@ -2,6 +2,7 @@ package dev.strix.feature.channels.zap
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -14,6 +15,30 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class KeypadZapControllerTest {
+    @Test
+    fun `starting an entry cancels pending channel steps before the number commits`() =
+        runTest {
+            val tuned = mutableListOf<Boolean>()
+            val committed = mutableListOf<Int>()
+            val queue =
+                ChannelStepQueue(this) { forward ->
+                    delay(10)
+                    tuned += forward
+                }
+            val controller = KeypadZapController(this, onEntryStarted = queue::cancel, onCommit = { committed += it })
+
+            repeat(3) { queue.enqueue(true) }
+            runCurrent()
+            controller.append('4')
+            advanceTimeBy(10)
+            runCurrent()
+
+            assertThat(tuned).isEmpty()
+            assertThat(committed).isEmpty()
+            controller.commitNow()
+            assertThat(committed).containsExactly(4)
+        }
+
     @Test
     fun `OK commits the typed number immediately, exactly once`() =
         runTest {

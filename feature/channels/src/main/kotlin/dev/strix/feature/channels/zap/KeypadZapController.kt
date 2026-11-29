@@ -31,6 +31,7 @@ class KeypadZapController(
     private val scope: CoroutineScope,
     private val maxDigits: Int = MAX_KEYPAD_DIGITS,
     private val idleCommitMs: Long = IDLE_COMMIT_MS,
+    private val onEntryStarted: () -> Unit = {},
     private val onCommit: (Int) -> Unit,
 ) {
     private val mutableInput = MutableStateFlow("")
@@ -43,6 +44,7 @@ class KeypadZapController(
     /** Appends a digit. Auto-commits only when the input reaches [maxDigits]. */
     fun append(digit: Char) {
         if (!digit.isDigit() || mutableInput.value.length >= maxDigits) return
+        if (mutableInput.value.isEmpty()) onEntryStarted()
         mutableInput.value += digit
         if (mutableInput.value.length >= maxDigits) commit() else scheduleIdle()
     }

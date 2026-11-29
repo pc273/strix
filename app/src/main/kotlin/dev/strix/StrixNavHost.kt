@@ -70,7 +70,7 @@ fun StrixNavHost(startRoute: StateFlow<String?>) {
                     onBack = { navController.popBackStack() },
                     onTuneChannel = { channel ->
                         if (navController.currentDestination?.route == Routes.EPG && navController.popBackStack()) {
-                            channelsViewModel.playAuto(channel)
+                            channelsViewModel.tuneFromGuide(channel)
                         }
                     },
                 )
