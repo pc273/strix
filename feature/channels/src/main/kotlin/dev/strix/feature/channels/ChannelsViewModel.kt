@@ -690,12 +690,30 @@ class ChannelsViewModel
             }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+        // Only saved groups (Favourites, custom groups) follow favourite and library edits;
+        // other lists come straight from Room, so toggling a favourite keeps their position.
+        private data class PagingKey(
+            val query: String,
+            val category: String?,
+            val visibility: HomeListVisibility,
+            val revision: Int,
+            val savedMembers: Any?,
+        )
+
         val pagedChannels: Flow<PagingData<Channel>> =
             combine(
                 query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
                 selectedCategory, favouriteIds, catalogueRevision, library,
-            ) { query, category, _, _, _ -> query to category }
-                .combine(homeListVisibility) { (text, category), visibility -> Triple(text, category, visibility) }
+            ) { query, category, favourites, revision, saved ->
+                PagingKey(
+                    query = query,
+                    category = category,
+                    visibility = HomeListVisibility(),
+                    revision = revision,
+                    savedMembers = if (isSavedGroup(category)) favourites to saved else null,
+                )
+            }.combine(homeListVisibility) { key, visibility -> key.copy(visibility = visibility) }
+                .distinctUntilChanged()
                 .flatMapLatest { (query, category, visibility) ->
                     when {
                         category == null && !visibility.allChannels -> flowOf(PagingData.empty())
