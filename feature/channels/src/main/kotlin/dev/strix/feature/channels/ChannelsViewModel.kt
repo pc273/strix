@@ -121,6 +121,38 @@ class ChannelsViewModel
         /** Which backup is being tried after the first source failed, for the spinner caption. */
         val sourceAttempt: StateFlow<StreamPlaybackController.SourceAttempt?> = controller.sourceAttempt
 
+        /** Playback lab switches (Settings > Experimental); defaults keep today's behaviour. */
+        data class PlaybackLab(
+            val statsOverlay: Boolean = false,
+            val surfaceView: Boolean = false,
+            val gentleCushion: Boolean = false,
+        )
+
+        private val mutablePlaybackLab =
+            MutableStateFlow(
+                PlaybackLab(
+                    statsOverlay = preferences.labStatsOverlay,
+                    surfaceView = preferences.labSurfaceView,
+                    gentleCushion = preferences.labGentleCushion,
+                ),
+            )
+        val playbackLab: StateFlow<PlaybackLab> = mutablePlaybackLab.asStateFlow()
+
+        init {
+            controller.cushionSpeed = cushionSpeedFor(mutablePlaybackLab.value)
+        }
+
+        fun setPlaybackLab(lab: PlaybackLab) {
+            preferences.labStatsOverlay = lab.statsOverlay
+            preferences.labSurfaceView = lab.surfaceView
+            preferences.labGentleCushion = lab.gentleCushion
+            controller.cushionSpeed = cushionSpeedFor(lab)
+            mutablePlaybackLab.value = lab
+        }
+
+        private fun cushionSpeedFor(lab: PlaybackLab) =
+            if (lab.gentleCushion) GENTLE_CUSHION_SPEED else DEFAULT_CUSHION_SPEED
+
         /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
 
@@ -1137,6 +1169,8 @@ class ChannelsViewModel
 
             const val FULLSCREEN_EPG_DELAY_MS = 750L
             const val EPG_INGEST_DELAY_MS = 25_000L
+            const val DEFAULT_CUSHION_SPEED = 0.96f
+            const val GENTLE_CUSHION_SPEED = 0.98f
             const val STALE_AFTER_MS = 12 * 60 * 60 * 1000L
             const val GUIDE_AHEAD_MS = 6 * 60 * 60 * 1000L
             const val GUIDE_RETRY_MS = 60 * 60 * 1000L

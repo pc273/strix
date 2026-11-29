@@ -90,6 +90,15 @@ class StreamPlaybackController(
     private var reachedReady = false
     private var speed = 1f
     private var slowTicks = 0L
+
+    /**
+     * Playback speed while the forward cushion builds (Buffer setting). 0.96× is the default;
+     * the Playback lab offers 0.98× (half the repeated frames on 50 Hz output, half the build rate).
+     */
+    var cushionSpeed = DEFAULT_CUSHION_SPEED
+        set(value) {
+            field = value.coerceIn(MIN_CUSHION_SPEED, 1f)
+        }
     private var healthySinceMs = 0L
     private var checkNetworkOnNextStart = true
 
@@ -171,7 +180,13 @@ class StreamPlaybackController(
                     val liveOffset = player.currentLiveOffset
                     val maySlow = slowTicks < targetBufferMs / 40 &&
                         (liveOffset == androidx.media3.common.C.TIME_UNSET || liveOffset < targetBufferMs + 6000)
-                    val next = if (!maySlow) 1f else if (buffered < targetBufferMs - 1500) 0.96f else if (buffered >= targetBufferMs) 1f else speed
+                    val next =
+                        when {
+                            !maySlow -> 1f
+                            buffered < targetBufferMs - 1500 -> cushionSpeed
+                            buffered >= targetBufferMs -> 1f
+                            else -> speed
+                        }
                     applySpeed(next)
                 }
                 val stallLimit = if (!reachedReady && hasAlternatives()) minOf(unavailableTimeoutMs, STARTUP_FALLBACK_MS) else unavailableTimeoutMs
@@ -583,6 +598,8 @@ class StreamPlaybackController(
         const val TAG = "StrixPlayback"
         const val RESOLVE_TIMEOUT_MS = 12_000L
         const val STARTUP_FALLBACK_MS = 8_000L
+        const val DEFAULT_CUSHION_SPEED = 0.96f
+        const val MIN_CUSHION_SPEED = 0.9f
     }
 }
 

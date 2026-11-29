@@ -188,6 +188,17 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
         get() = prefs.getString("epg_url", "").orEmpty()
         set(value) { prefs.edit().putString("epg_url", value).apply() }
 
+    /** Playback lab (Settings > Experimental): device-local A/B switches, today's behaviour by default. */
+    var labStatsOverlay: Boolean
+        get() = prefs.getBoolean("lab_stats_overlay", false)
+        set(value) { prefs.edit().putBoolean("lab_stats_overlay", value).apply() }
+    var labSurfaceView: Boolean
+        get() = prefs.getBoolean("lab_surface_view", false)
+        set(value) { prefs.edit().putBoolean("lab_surface_view", value).apply() }
+    var labGentleCushion: Boolean
+        get() = prefs.getBoolean("lab_gentle_cushion", false)
+        set(value) { prefs.edit().putBoolean("lab_gentle_cushion", value).apply() }
+
     /** Wall-clock time of the last successful guide download (0 = never). Device-local, not synced. */
     var lastGuideRefreshAt: Long
         get() = prefs.getLong("last_guide_refresh_at", 0L)

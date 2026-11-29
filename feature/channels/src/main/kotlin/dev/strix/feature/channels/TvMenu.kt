@@ -127,6 +127,7 @@ internal fun TvMenu(
     LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings(); if (page == "Storage") { storageConfirm = ""; maintenance() } }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val homeLists by vm.homeListVisibility.collectAsStateWithLifecycle()
+    val lab by vm.playbackLab.collectAsStateWithLifecycle()
     val epgEnabled by vm.epgEnabled.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
@@ -287,6 +288,10 @@ internal fun TvMenu(
                             }
                         }
                     }
+                    item { TvSettingsHeading(stringResource(R.string.menu_experimental)) }
+                    item { TvMenuRow(stringResource(R.string.menu_lab_stats), { vm.setPlaybackLab(lab.copy(statsOverlay = !lab.statsOverlay)) }, lab.statsOverlay) }
+                    item { TvMenuRow(stringResource(R.string.menu_lab_surface), { vm.setPlaybackLab(lab.copy(surfaceView = !lab.surfaceView)) }, lab.surfaceView) }
+                    item { TvMenuRow(stringResource(R.string.menu_lab_cushion), { vm.setPlaybackLab(lab.copy(gentleCushion = !lab.gentleCushion)) }, lab.gentleCushion) }
                     item { TvSettingsHeading(stringResource(R.string.menu_sources_storage)) }
                     item { TvMenuRow(stringResource(R.string.menu_change_sources), onSource) }
                     item { TvMenuRow(stringResource(R.string.menu_manage_addons), { page = "Manage addons" }, modifier = Modifier.menuRow(20)) }

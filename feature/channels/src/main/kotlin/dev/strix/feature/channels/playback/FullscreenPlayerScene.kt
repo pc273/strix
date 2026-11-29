@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -89,6 +90,8 @@ fun FullscreenPlayerScene(
     buffering: Boolean,
     nextRetryAtMs: Long?,
     sourceAttempt: StreamPlaybackController.SourceAttempt?,
+    surfaceView: Boolean,
+    statsOverlay: Boolean,
     channel: Channel?,
     epg: NowNext?,
     slotRect: Rect,
@@ -106,7 +109,8 @@ fun FullscreenPlayerScene(
 ) {
     val progress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(durationMillis = MORPH_MS, easing = LinearEasing),
+        // The SurfaceView lab mode cannot be scaled, so it switches instantly.
+        animationSpec = if (surfaceView) snap() else tween(durationMillis = MORPH_MS, easing = LinearEasing),
         label = "morph",
     )
 
@@ -194,14 +198,15 @@ fun FullscreenPlayerScene(
     if (canRenderPlayer) {
         val full = Rect(0f, 0f, rootWidth.toFloat(), rootHeight.toFloat())
         val origin = if (slotRect != Rect.Zero) slotRect else full
-        FloatingPlayer(
-            player = player,
-            origin = origin,
-            full = full,
-            progress = progress,
-            visible = !menuOpen && (expanded || previewHasVideo) && picture == Picture.Playing && firstFrame,
-        )
+        val visible = !menuOpen && (expanded || previewHasVideo) && picture == Picture.Playing && firstFrame
+        if (surfaceView && expanded) {
+            FullscreenSurfacePlayer(player = player, visible = visible)
+        } else {
+            FloatingPlayer(player = player, origin = origin, full = full, progress = progress, visible = visible)
+        }
     }
+    val showStats = statsOverlay && !menuOpen && (expanded || previewHasVideo)
+    if (showStats) PlaybackStatsOverlay(player)
 
     // A rebuffer or reconnect keeps the last picture; a static chip says why it paused.
     if (expanded && !menuOpen && buffering && picture == Picture.Playing) {
@@ -296,6 +301,29 @@ fun FullscreenPlayerScene(
                 }
             }
         }
+    }
+}
+
+/** Playback lab: fullscreen PlayerView on a SurfaceView. Alpha cannot hide a SurfaceView, so a black layer does. */
+@UnstableApi
+@Composable
+private fun FullscreenSurfacePlayer(
+    player: ExoPlayer,
+    visible: Boolean,
+) {
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                (LayoutInflater.from(context).inflate(R.layout.strix_player_view_surface, null) as PlayerView).apply {
+                    setPlayer(player)
+                }
+            },
+            onReset = null,
+            onRelease = { it.player = null },
+            update = { it.setPlayer(player) },
+        )
+        if (!visible) Box(Modifier.fillMaxSize().background(Color.Black))
     }
 }
 

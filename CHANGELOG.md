@@ -22,6 +22,11 @@
 - The programme guide refreshes itself when it is more than 12 hours old or runs out within 6 hours. The download waits until playback has settled and runs at low priority.
 - Playlists refresh themselves after 12 hours, only while a channel is playing fullscreen. When the provider reports the playlist is unchanged, Strix keeps the current list without rewriting it.
 
+### Playback lab (TV, Settings → Experimental)
+
+- A playback stats overlay shows the decoder, picture size and frame rate, dropped frames, rebuffers, buffered seconds, playback speed, display refresh rate, screen density and Android version, updated once a second. It is off by default and does nothing while off.
+- Try fullscreen on SurfaceView, which switches instantly instead of zooming, and a gentler 0.98× buffer build-up. Both are off by default; compare them with the overlay on your TV.
+
 ### Performance
 
 - The TV app download is about 1 MB smaller (3.6 MB instead of 4.6 MB), and there is a third less code to load at startup.
