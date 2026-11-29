@@ -104,6 +104,7 @@ fun ChannelsScreen(
     val firstFrame by viewModel.firstFrame.collectAsStateWithLifecycle()
     val buffering by viewModel.buffering.collectAsStateWithLifecycle()
     val nextRetryAt by viewModel.nextRetryAtMs.collectAsStateWithLifecycle()
+    val sourceAttempt by viewModel.sourceAttempt.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val landing by viewModel.pendingLanding.collectAsStateWithLifecycle()
     val keypadInput by viewModel.keypad.input.collectAsStateWithLifecycle()
@@ -460,6 +461,7 @@ fun ChannelsScreen(
             firstFrame = firstFrame,
             buffering = buffering,
             nextRetryAtMs = nextRetryAt,
+            sourceAttempt = sourceAttempt,
             channel = previewChannel,
             epg = previewEpg,
             slotRect = slotRect,

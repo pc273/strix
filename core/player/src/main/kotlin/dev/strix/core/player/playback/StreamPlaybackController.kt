@@ -34,6 +34,12 @@ class StreamPlaybackController(
     private val network: NetworkReadiness? = null,
 ) {
     enum class Picture { Connecting, Playing, Unavailable }
+
+    /** Backup [number] of [total] being tried after the first source failed. */
+    data class SourceAttempt(
+        val number: Int,
+        val total: Int,
+    )
     private val mutablePicture = MutableStateFlow(Picture.Connecting)
     val picture: StateFlow<Picture> = mutablePicture.asStateFlow()
     private val mutableIsPlaying = MutableStateFlow(false)
@@ -50,6 +56,8 @@ class StreamPlaybackController(
     /** While Unavailable: when the next automatic retry runs (elapsedRealtime), or null when none is planned. */
     private val mutableNextRetryAt = MutableStateFlow<Long?>(null)
     val nextRetryAtMs: StateFlow<Long?> = mutableNextRetryAt.asStateFlow()
+    private val mutableSourceAttempt = MutableStateFlow<SourceAttempt?>(null)
+    val sourceAttempt: StateFlow<SourceAttempt?> = mutableSourceAttempt.asStateFlow()
     private var unavailableRetry: Job? = null
     private var unavailableNetworkWatch: AutoCloseable? = null
     private var unavailableSinceMs = 0L
@@ -120,6 +128,7 @@ class StreamPlaybackController(
             if (active == null || recovering) return
             PerfMarks.mark("first_frame")
             mutableFirstFrame.value = true
+            mutableSourceAttempt.value = null
         }
         override fun onPlayerError(error: PlaybackException) {
             val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
@@ -255,6 +264,7 @@ class StreamPlaybackController(
         retryCount = 0
         wantsPlayback = true
         clearPicture()
+        mutableSourceAttempt.value = null
         mutablePicture.value = Picture.Connecting
         val checkNetwork = checkNetworkOnNextStart
         checkNetworkOnNextStart = false
@@ -287,6 +297,7 @@ class StreamPlaybackController(
             }
             val ref = refs[refIndex++]
             activeReference = ref
+            if (refIndex > 1) mutableSourceAttempt.value = SourceAttempt(refIndex - 1, refs.size - 1)
             val resolved = try { withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolver?.invoke(ref) }.orEmpty() }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -425,6 +436,7 @@ class StreamPlaybackController(
         applySpeed(1f)
         PerfMarks.mark("unavailable")
         clearPicture()
+        mutableSourceAttempt.value = null
         mutablePicture.value = Picture.Unavailable
         scheduleUnavailableRetry()
     }

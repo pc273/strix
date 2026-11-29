@@ -59,6 +59,7 @@ import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
+import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.core.player.playback.StreamPlaybackController.Picture
 import dev.strix.feature.channels.R
 import dev.strix.feature.channels.components.LoadingSpinner
@@ -87,6 +88,7 @@ fun FullscreenPlayerScene(
     firstFrame: Boolean,
     buffering: Boolean,
     nextRetryAtMs: Long?,
+    sourceAttempt: StreamPlaybackController.SourceAttempt?,
     channel: Channel?,
     epg: NowNext?,
     slotRect: Rect,
@@ -156,7 +158,19 @@ fun FullscreenPlayerScene(
                     UnavailableRetryHint(nextRetryAtMs)
                 }
             } else {
-                LoadingSpinner()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    LoadingSpinner()
+                    sourceAttempt?.let {
+                        Text(
+                            stringResource(R.string.channels_trying_backup, it.number, it.total),
+                            color = StrixPalette.Muted,
+                            fontSize = 16.sp,
+                        )
+                    }
+                }
             }
         }
     }

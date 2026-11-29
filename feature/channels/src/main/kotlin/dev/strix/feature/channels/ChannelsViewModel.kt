@@ -118,6 +118,9 @@ class ChannelsViewModel
         /** While unavailable: when Strix retries on its own (elapsedRealtime), or null. */
         val nextRetryAtMs: StateFlow<Long?> = controller.nextRetryAtMs
 
+        /** Which backup is being tried after the first source failed, for the spinner caption. */
+        val sourceAttempt: StateFlow<StreamPlaybackController.SourceAttempt?> = controller.sourceAttempt
+
         /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
 
