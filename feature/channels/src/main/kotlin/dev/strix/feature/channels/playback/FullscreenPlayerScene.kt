@@ -52,6 +52,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
+import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
@@ -104,6 +105,7 @@ fun FullscreenPlayerScene(
     var okDownTime by remember { mutableLongStateOf(-1L) }
 
     fun showOverlay() {
+        PerfMarks.mark("banner")
         overlayVisible = true
         interaction++
     }

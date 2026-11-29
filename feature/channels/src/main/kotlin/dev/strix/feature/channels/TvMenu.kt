@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
+import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.data.StorageStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -200,7 +201,10 @@ internal fun TvMenu(
         }
     }
     BackHandler { goBack() }
-    LaunchedEffect(page, backupTarget) { runCatching { back.requestFocus() } }
+    LaunchedEffect(page, backupTarget) {
+        runCatching { back.requestFocus() }
+        PerfMarks.mark("menu_focus", page)
+    }
     Column(
         Modifier.fillMaxSize().background(StrixPalette.Background).padding(horizontal = 40.dp, vertical = 28.dp)
             .wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth(),

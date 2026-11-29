@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
+import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.EpgProgramme
@@ -84,7 +85,9 @@ fun EpgTimelineScreen(
     val window by remember(clock) { derivedStateOf(structuralEqualityPolicy()) { EpgTimelineWindow.at(clock.value) } }
 
     LaunchedEffect(channels.itemCount) {
-        if (channels.itemCount > 0) runCatching { firstRowFocus.requestFocus() }
+        if (channels.itemCount > 0 && runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) {
+            PerfMarks.mark("guide_focus")
+        }
     }
 
     Column(
