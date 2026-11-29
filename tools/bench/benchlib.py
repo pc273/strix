@@ -223,3 +223,26 @@ def ensure_network(seconds=60):
             return True
         time.sleep(2)
     raise RuntimeError("emulator network did not recover")
+
+
+def set_guide_url(url, max_steps=24):
+    """From the channel list: Menu > Settings > Guide URL field, type `url`, save. Returns True on success."""
+    key("KEYCODE_DPAD_RIGHT", pause=1.5)  # menu (first row focused on 2.5+ builds)
+    for _ in range(4):
+        key("KEYCODE_DPAD_DOWN", pause=0.4)  # TV guide > Discover > Library > Channel options > Settings
+    key("KEYCODE_DPAD_CENTER", pause=1.5)
+    for _ in range(max_steps):
+        field = next((n for n in dump().iter("node") if n.get("class", "").endswith("EditText")), None)
+        if field is not None and field.get("focused") == "true":
+            key("KEYCODE_DPAD_CENTER", pause=0.8)
+            sh("input keyevent --longpress KEYCODE_DEL")
+            type_text(url)
+            time.sleep(0.5)
+            hide_keyboard()
+            key("KEYCODE_DPAD_DOWN", pause=0.6)  # "Save guide URL"
+            key("KEYCODE_DPAD_CENTER", pause=1.0)
+            key("KEYCODE_BACK", pause=1.0)
+            key("KEYCODE_BACK", pause=1.0)
+            return True
+        key("KEYCODE_DPAD_DOWN", pause=0.4)
+    return False

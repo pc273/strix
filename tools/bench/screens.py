@@ -23,12 +23,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apk")
     ap.add_argument("--label", required=True)
+    ap.add_argument("--guide", action="store_true", help="set the fixture guide URL first")
     args = ap.parse_args()
     out = ab.RESULTS / "screens" / args.label
     out.mkdir(parents=True, exist_ok=True)
     b.control(reset=1, gate=0)
     if args.apk:
         ab.install(args.apk)
+    if args.guide:
+        # The emulator has no internet: point the guide at the fixture, then let it ingest.
+        ab.cold_fullscreen()
+        time.sleep(5)
+        b.key(ab.BACK, pause=3)
+        print("guide url set:", b.set_guide_url(f"{b.PUBLIC}/epg.xml"), flush=True)
+        time.sleep(30)
     ab.cold_fullscreen()
     time.sleep(1.5)
     shot(out, "1-fullscreen-banner")
