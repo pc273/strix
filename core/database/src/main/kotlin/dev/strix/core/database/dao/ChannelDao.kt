@@ -142,6 +142,10 @@ interface ChannelDao {
         "(SELECT channelId FROM channels_fts WHERE channels_fts MATCH :match)")
     suspend fun matchingLibraryIds(match: String, ids: List<String>): List<String>
 
+    /** Playlist player headers for a stream URL (backup or menu pick); no index, a short scan off the tune path. */
+    @Query("SELECT requestHeaders FROM channels WHERE streamUrl = :streamUrl AND requestHeaders IS NOT NULL LIMIT 1")
+    suspend fun requestHeadersFor(streamUrl: String): String?
+
     @Query("SELECT * FROM channels ORDER BY sortIndex ASC")
     fun observeAll(): Flow<List<ChannelEntity>>
 

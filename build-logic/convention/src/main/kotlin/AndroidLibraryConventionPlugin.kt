@@ -14,6 +14,10 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
 
             extensions.configure<LibraryExtension> {
                 configureKotlinAndroid(this)
+                // Instrumented-test APKs otherwise target minSdk, and Play Protect blocks
+                // installing them ("built for an older version of Android").
+                testOptions.targetSdk = StrixSdk.TARGET
+                lint.targetSdk = StrixSdk.TARGET
                 // Library code is shrunk by R8 (full mode) at the :app level. Modules add
                 // their own consumer-rules.pro only when they need reflective keeps.
             }

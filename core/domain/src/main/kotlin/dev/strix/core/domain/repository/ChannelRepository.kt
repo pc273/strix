@@ -63,9 +63,18 @@ interface ChannelRepository {
 
     suspend fun hasAlternate(id: ChannelId): Boolean = variants(id).any { it.id != id }
 
+    /** Encoded playlist player headers stored for [streamUrl], or null. */
+    suspend fun requestHeaders(streamUrl: String): String? = null
+
     /**
      * Refreshes the local store from [source] (streaming parse + batched write).
      * Returns the number of channels imported on success.
      */
     suspend fun refreshFrom(source: StreamSourceConfig): StrixResult<Int>
+
+    /**
+     * Background refresh: like [refreshFrom], but returns null without touching the
+     * catalogue (no writes, no list invalidation) when every playlist reports it is unchanged.
+     */
+    suspend fun refreshIfChanged(source: StreamSourceConfig): StrixResult<Int>? = refreshFrom(source)
 }

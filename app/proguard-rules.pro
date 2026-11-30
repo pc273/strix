@@ -1,8 +1,8 @@
 # R8 runs in full mode (see gradle.properties / convention plugin). Most keeps come
 # from the libraries' own consumer rules; add app-specific keeps here as needed.
 
-# Media3 / ExoPlayer reflectively instantiates some components.
--keep class androidx.media3.** { *; }
+# Media3 ships consumer rules for the components it loads reflectively (HLS/DASH media
+# source factories, extension renderers), so no blanket keep is needed.
 -dontwarn androidx.media3.**
 
 # kotlinx.serialization: keep the generated serializers and @Serializable metadata so

@@ -34,13 +34,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.theme.StrixPalette
 import dev.strix.core.designsystem.focus.TvTextField
+import dev.strix.core.designsystem.theme.StrixTextSize
 
 /**
  * The TV can accept source links directly or start one of the phone setup flows.
@@ -77,7 +77,7 @@ fun OnboardingScreen(
                 val first = remember { FocusRequester() }
                 LaunchedEffect(Unit) { first.requestFocus() }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.onboarding_setup_title), color = StrixPalette.OnBackground, fontSize = 28.sp)
+                    Text(stringResource(R.string.onboarding_setup_title), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Title)
                     Text(stringResource(R.string.onboarding_setup_subtitle), color = StrixPalette.Muted)
                     Button(onClick = viewModel::enterLinks, modifier = Modifier.focusRequester(first)) {
                         Text(stringResource(R.string.onboarding_enter_links))
@@ -99,7 +99,7 @@ fun OnboardingScreen(
                     modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(stringResource(R.string.onboarding_enter_links), color = StrixPalette.OnBackground, fontSize = 26.sp)
+                    Text(stringResource(R.string.onboarding_enter_links), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Title)
                     Text(stringResource(R.string.onboarding_links_help), color = StrixPalette.Muted)
                     SourceLinkField(stringResource(R.string.onboarding_playlist_urls), playlists, { playlists = it }, Modifier.focusRequester(first))
                     SourceLinkField(
@@ -126,7 +126,7 @@ fun OnboardingScreen(
                     modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(stringResource(R.string.onboarding_xtream), color = StrixPalette.OnBackground, fontSize = 26.sp)
+                    Text(stringResource(R.string.onboarding_xtream), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Title)
                     SourceLinkField(stringResource(R.string.onboarding_host), host, { host = it }, Modifier.focusRequester(first), maxLines = 1)
                     SourceLinkField(stringResource(R.string.onboarding_username), username, { username = it }, maxLines = 1)
                     SourceLinkField(
@@ -150,19 +150,19 @@ fun OnboardingScreen(
                 Text(
                     text = stringResource(R.string.onboarding_starting),
                     color = StrixPalette.OnBackground,
-                    fontSize = 20.sp,
+                    fontSize = StrixTextSize.Body,
                 )
 
             OnboardingPhase.WaitingForPhone -> {
                 Text(
                     text = stringResource(R.string.onboarding_scan_title),
                     color = StrixPalette.OnBackground,
-                    fontSize = 28.sp,
+                    fontSize = StrixTextSize.Title,
                 )
                 Text(
                     text = stringResource(R.string.onboarding_scan_subtitle),
                     color = StrixPalette.Muted,
-                    fontSize = 14.sp,
+                    fontSize = StrixTextSize.Caption,
                     modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
                 )
                 state.qrCode?.let { qr ->
@@ -181,7 +181,7 @@ fun OnboardingScreen(
                     Text(
                         text = url,
                         color = StrixPalette.Muted,
-                        fontSize = 13.sp,
+                        fontSize = StrixTextSize.Caption,
                         modifier = Modifier.padding(top = 24.dp),
                     )
                 }
@@ -194,7 +194,7 @@ fun OnboardingScreen(
                 Text(
                     text = stringResource(R.string.onboarding_importing),
                     color = StrixPalette.OnBackground,
-                    fontSize = 20.sp,
+                    fontSize = StrixTextSize.Body,
                 )
 
             OnboardingPhase.Done -> {
@@ -202,14 +202,14 @@ fun OnboardingScreen(
                     state.importedCount
                         ?.let { pluralStringResource(R.plurals.onboarding_imported, it, it) }
                         ?: stringResource(R.string.onboarding_done)
-                Text(text = text, color = StrixPalette.OnBackground, fontSize = 20.sp)
+                Text(text = text, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body)
             }
 
             OnboardingPhase.Error -> {
                 val text =
                     state.messageRes?.let { stringResource(it) }
                         ?: stringResource(R.string.onboarding_error_generic)
-                Text(text = text, color = StrixPalette.Error, fontSize = 18.sp)
+                Text(text = text, color = StrixPalette.Error, fontSize = StrixTextSize.Secondary)
                 Button(onClick = viewModel::chooseSetup, modifier = Modifier.padding(top = 12.dp)) {
                     Text(stringResource(R.string.onboarding_choose_setup))
                 }

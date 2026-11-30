@@ -17,7 +17,9 @@ import dev.strix.core.data.ChannelNumbers
 import dev.strix.core.data.ChannelGroup
 import dev.strix.core.data.ChannelGroupRules
 import dev.strix.core.data.HomeListVisibility
+import dev.strix.core.designsystem.image.ChannelLogos
 import dev.strix.core.model.ChannelId
+import dev.strix.core.model.epg.EpgProgramme
 import kotlinx.coroutines.Job
 import dev.strix.core.domain.epg.EpgRepository
 import dev.strix.core.domain.onboarding.CredentialStore
@@ -30,6 +32,7 @@ import dev.strix.core.model.PlaybackOption
 import dev.strix.core.network.addon.AddonClient
 import dev.strix.core.model.epg.NowNext
 import dev.strix.core.player.StrixPlayerFactory
+import dev.strix.core.player.playback.NetworkGate
 import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.feature.channels.state.ChannelsIntent
 import dev.strix.feature.channels.state.ChannelsUiState
@@ -52,6 +55,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -98,6 +102,7 @@ class ChannelsViewModel
             playerFactory.createPreview(smoothStartup = true),
             viewModelScope,
             playerFactory::mediaSource,
+            network = NetworkGate(context),
         )
 
         /** The single ExoPlayer instance the UI binds its PlayerView to. */
@@ -105,6 +110,87 @@ class ChannelsViewModel
 
         /** Explicit playback picture state (Connecting / Playing / Unavailable). */
         val picture: StateFlow<StreamPlaybackController.Picture> = controller.picture
+
+        /** The current source has drawn a frame (video stays hidden on a new tune until then). */
+        val firstFrame: StateFlow<Boolean> = controller.firstFrame
+
+        /** Rebuffering or reconnecting while the last picture stays on screen. */
+        val buffering: StateFlow<Boolean> = controller.buffering
+
+        /** While unavailable: when Strix retries on its own (elapsedRealtime), or null. */
+        val nextRetryAtMs: StateFlow<Long?> = controller.nextRetryAtMs
+
+        /** Which backup is being tried after the first source failed, for the spinner caption. */
+        val sourceAttempt: StateFlow<StreamPlaybackController.SourceAttempt?> = controller.sourceAttempt
+
+        // Current programme for the rows on screen: one batched lookup per settled scroll,
+        // only while browsing with the guide on. Ended programmes drop out; bounded map.
+        private val mutableRowNow = MutableStateFlow<Map<ChannelId, EpgProgramme>>(emptyMap())
+        val rowNow: StateFlow<Map<ChannelId, EpgProgramme>> = mutableRowNow.asStateFlow()
+        private var rowNowJob: Job? = null
+
+        fun loadRowNow(visible: List<Channel>) {
+            if (!epgEnabled.value || mode.value != ScreenMode.Browsing || visible.isEmpty()) return
+            rowNowJob?.cancel()
+            rowNowJob =
+                viewModelScope.launch {
+                    val found = LinkedHashMap(mutableRowNow.value)
+                    for (channel in visible.take(MAX_ROW_NOW)) {
+                        val now = epgRepository.nowNext(channel)?.current
+                        if (now == null) found.remove(channel.id) else found[channel.id] = now
+                    }
+                    val nowSec = System.currentTimeMillis() / 1000
+                    found.entries.removeAll { it.value.endEpochSec <= nowSec }
+                    while (found.size > MAX_ROW_NOW_CACHE) found.remove(found.keys.first())
+                    mutableRowNow.value = found
+                }
+        }
+
+        /** One shared minute tick for row progress bars (read in their draw phase). */
+        val minuteClock: StateFlow<Long> =
+            flow {
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    emit(now / 1000)
+                    delay(MINUTE_MS - now % MINUTE_MS)
+                }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = System.currentTimeMillis() / 1000,
+            )
+
+        /** Playback lab switches (Settings > Experimental); defaults keep today's behaviour. */
+        data class PlaybackLab(
+            val statsOverlay: Boolean = false,
+            val surfaceView: Boolean = false,
+            val gentleCushion: Boolean = false,
+        )
+
+        private val mutablePlaybackLab =
+            MutableStateFlow(
+                PlaybackLab(
+                    statsOverlay = preferences.labStatsOverlay,
+                    surfaceView = preferences.labSurfaceView,
+                    gentleCushion = preferences.labGentleCushion,
+                ),
+            )
+        val playbackLab: StateFlow<PlaybackLab> = mutablePlaybackLab.asStateFlow()
+
+        init {
+            controller.cushionSpeed = cushionSpeedFor(mutablePlaybackLab.value)
+        }
+
+        fun setPlaybackLab(lab: PlaybackLab) {
+            preferences.labStatsOverlay = lab.statsOverlay
+            preferences.labSurfaceView = lab.surfaceView
+            preferences.labGentleCushion = lab.gentleCushion
+            controller.cushionSpeed = cushionSpeedFor(lab)
+            mutablePlaybackLab.value = lab
+        }
+
+        private fun cushionSpeedFor(lab: PlaybackLab) =
+            if (lab.gentleCushion) GENTLE_CUSHION_SPEED else DEFAULT_CUSHION_SPEED
 
         /** Whether the current stream is actively playing. */
         val isPlaying: StateFlow<Boolean> = controller.isPlaying
@@ -443,7 +529,7 @@ class ChannelsViewModel
             val pending = preferences.pendingGuideRefresh
             manualGuideJob = viewModelScope.launch {
                 guideMessage.value = R.string.guide_refreshing
-                if (epgRepository.refresh()) {
+                if (refreshGuide()) {
                     preferences.finishGuideRefresh(pending)
                     guideRevision.value++
                     guideMessage.value = R.string.guide_updated
@@ -527,7 +613,7 @@ class ChannelsViewModel
                             try { addonClient.streams(ref, config?.addonUrls.orEmpty()).map { o -> o.copy(title = "${runCatching { java.net.URI(addonClient.referenceProvider(ref,config?.addonUrls.orEmpty()).orEmpty()).host }.getOrNull().orEmpty()} · ${o.title ?: "Stream"}") } }
                             catch (e: CancellationException) { throw e }
                             catch (e: Exception) { emptyList() }
-                        } else listOf(PlaybackOption(ref, title = "IPTV · ${runCatching { java.net.URI(ref).host }.getOrNull().orEmpty()}"))
+                        } else listOf(ChannelSources.iptvOption(ref, channel, channelRepository, "IPTV · ${runCatching { java.net.URI(ref).host }.getOrNull().orEmpty()}"))
                         ensureActive()
                         if (generation != addonGeneration) return@launch
                         options.forEach { if (found.size < 120) found.putIfAbsent(it.url to it.headers,it) }
@@ -543,6 +629,9 @@ class ChannelsViewModel
         }
         fun stopAddonBrowse() { addonGeneration++; addonJob?.cancel(); addonBusy.value = false }
         fun focused(): Channel? = focusedChannel.value
+
+        /** The channel on screen when it is the one playing (fullscreen or preview), else null. */
+        fun playingChannel(): Channel? = focusedChannel.value?.takeIf { it.id == playingId.value }
         fun playSource(channel: Channel, reference: String) {
             cancelChannelSteps()
             stopAddonBrowse()
@@ -559,7 +648,7 @@ class ChannelsViewModel
                 val config = credentialStore.current() as? StreamSourceConfig.Combined
                 if(ref.startsWith("addon:")) {
                     if(ChannelSources.allowed(ref,config?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(ref,config?.addonUrls.orEmpty()) else emptyList()
-                } else listOf(PlaybackOption(ref))
+                } else listOf(ChannelSources.iptvOption(ref, channel, channelRepository))
             }, onWorking = { preferences.remember(channel,it) })
         }
         fun playChoice(channel: Channel, option: PlaybackOption) {
@@ -611,7 +700,11 @@ class ChannelsViewModel
             return if (forward) pagingRepository.firstChannel() else pagingRepository.lastChannel()
         }
 
-        private suspend fun stepChannel(forward: Boolean) {
+        /** [tune] is false while more CH± presses are queued: move the selection and OSD only. */
+        private suspend fun stepChannel(
+            forward: Boolean,
+            tune: Boolean,
+        ) {
             val current = focusedChannel.value?.id ?: return
             val category = navigationCategory()
             val group = if (isSavedGroup(category)) memberIndex(category).takeIf { it.at(0) != null } else null
@@ -633,7 +726,7 @@ class ChannelsViewModel
             currentCoroutineContext().ensureActive()
             if (showAllChannels) selectedCategory.value = null
             query.value = ""
-            showFullscreen(target, index.coerceAtLeast(0))
+            showFullscreen(target, index.coerceAtLeast(0), tune = tune)
             if (index < 0) {
                 catalogueOutsideHome = true
                 mutableLanding.value = null
@@ -671,12 +764,30 @@ class ChannelsViewModel
             }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+        // Only saved groups (Favourites, custom groups) follow favourite and library edits;
+        // other lists come straight from Room, so toggling a favourite keeps their position.
+        private data class PagingKey(
+            val query: String,
+            val category: String?,
+            val visibility: HomeListVisibility,
+            val revision: Int,
+            val savedMembers: Any?,
+        )
+
         val pagedChannels: Flow<PagingData<Channel>> =
             combine(
                 query.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }.distinctUntilChanged(),
                 selectedCategory, favouriteIds, catalogueRevision, library,
-            ) { query, category, _, _, _ -> query to category }
-                .combine(homeListVisibility) { (text, category), visibility -> Triple(text, category, visibility) }
+            ) { query, category, favourites, revision, saved ->
+                PagingKey(
+                    query = query,
+                    category = category,
+                    visibility = HomeListVisibility(),
+                    revision = revision,
+                    savedMembers = if (isSavedGroup(category)) favourites to saved else null,
+                )
+            }.combine(homeListVisibility) { key, visibility -> key.copy(visibility = visibility) }
+                .distinctUntilChanged()
                 .flatMapLatest { (query, category, visibility) ->
                     when {
                         category == null && !visibility.allChannels -> flowOf(PagingData.empty())
@@ -693,9 +804,16 @@ class ChannelsViewModel
             mode.flatMapLatest { if (it == ScreenMode.Fullscreen) focusedChannel else previewSource }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
+        // Latched per channel: a rebuffer or reconnect no longer clears and re-queries Now/Next.
+        private val epgReadyFor: StateFlow<ChannelId?> =
+            picture
+                .filter { it == StreamPlaybackController.Picture.Playing }
+                .map { playingId.value }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
         private val canLoadPreviewEpg =
-            combine(mode, picture) { mode, picture ->
-                mode == ScreenMode.Browsing || picture == StreamPlaybackController.Picture.Playing
+            combine(mode, epgReadyFor, previewChannel) { mode, ready, channel ->
+                mode == ScreenMode.Browsing || (channel != null && ready == channel.id)
             }.distinctUntilChanged()
 
         /** Now/Next for settled browse focus or after the fullscreen player is ready. */
@@ -728,6 +846,7 @@ class ChannelsViewModel
                     credentialStore.current()?.let { refresh(it, resumeStartup = true) }
                 } else {
                     schedulePendingGuide()
+                    scheduleFreshnessCheck()
                 }
             }
             // Drive the side-preview stream from the settled focus, but only while
@@ -771,6 +890,14 @@ class ChannelsViewModel
             }
         }
 
+        /** A provider failure throws so the controller records it; "no streams" is just empty. */
+        private suspend fun addonStreams(reference: String, urls: List<String>): List<PlaybackOption> =
+            when (val lookup = addonClient.lookupStreams(reference, urls)) {
+                is AddonClient.StreamLookup.Found -> lookup.options
+                AddonClient.StreamLookup.None -> emptyList()
+                AddonClient.StreamLookup.Failed -> throw java.io.IOException("Addon stream lookup failed")
+            }
+
         private fun playChannel(
             channel: Channel,
             explicitTune: Boolean = false,
@@ -790,8 +917,8 @@ class ChannelsViewModel
                 resolve = { reference ->
                     if (reference.startsWith("addon:")) {
                         val source = credentialStore.current() as? StreamSourceConfig.Combined
-                        if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonClient.streams(reference, source?.addonUrls.orEmpty()) else emptyList()
-                    } else listOf(PlaybackOption(reference))
+                        if (ChannelSources.allowed(reference,source?.addonUrls.orEmpty(),preferences.disabledAddons,addonClient)) addonStreams(reference, source?.addonUrls.orEmpty()) else emptyList()
+                    } else listOf(ChannelSources.iptvOption(reference, channel, channelRepository))
                 },
                 onWorking = { preferences.remember(channel, it) },
                 explicitTune = explicitTune,
@@ -833,12 +960,16 @@ class ChannelsViewModel
             listIndex: Int?,
             startupTune: Boolean = false,
             reselectSources: Boolean = false,
+            tune: Boolean = true,
         ) {
             catalogueOutsideHome = false
             focusedChannel.value = channel
-            if (channel.channelNumber > 0 || library.value.any { it.id == channel.id }) preferences.lastId = channel.id.value
             mutableLanding.value = PendingLanding(listIndex, channel.id.value)
-            playChannel(channel, explicitTune = true, startupTune = startupTune, reselectSources = reselectSources)
+            if (tune) {
+                val remembered = channel.channelNumber > 0 || library.value.any { it.id == channel.id }
+                if (remembered) preferences.lastId = channel.id.value
+                playChannel(channel, explicitTune = true, startupTune = startupTune, reselectSources = reselectSources)
+            }
             mutableMode.value = ScreenMode.Fullscreen
         }
 
@@ -866,6 +997,7 @@ class ChannelsViewModel
         fun onAppResumed() {
             controller.resume()
             foreground.value = true
+            if (!starting.value) scheduleFreshnessCheck()
         }
 
         /**
@@ -948,6 +1080,7 @@ class ChannelsViewModel
                 errorRes.value = null
                 when (channelRepository.refreshFrom(source)) {
                     is StrixResult.Success -> {
+                        preferences.lastPlaylistCheckAt = System.currentTimeMillis()
                         catalogueRevision.value++
                         if (resumeStartup && mode.value == ScreenMode.Browsing && focusedChannel.value == null) tuneSavedStartup()
                         preferences.requestGuideRefresh()
@@ -968,8 +1101,19 @@ class ChannelsViewModel
         }
 
         private suspend fun refreshGuideAfterImport(pending: String) {
-            // Restart the wait if the channel changes, fullscreen stops playing,
-            // or the app goes into the background before the download starts.
+            if (awaitGuideWindow() && preferences.pendingGuideRefresh == pending && refreshGuide()) {
+                preferences.finishGuideRefresh(pending)
+                guideRevision.value++
+            }
+        }
+
+        /**
+         * Waits until playback has settled (or the list is being browsed) for
+         * [EPG_INGEST_DELAY_MS]; returns false if the guide is turned off meanwhile.
+         * Restarts the wait if the channel changes, fullscreen stops playing, or the app
+         * goes into the background.
+         */
+        private suspend fun awaitGuideWindow(): Boolean {
             val readyToDownload =
                 combine(foreground, mode, isPlaying) { active, screen, playing ->
                     active && (screen == ScreenMode.Browsing || playing)
@@ -978,9 +1122,83 @@ class ChannelsViewModel
                 combine(epgEnabled, readyToDownload, playingId, ::Triple)
                     .debounce { (enabled, ready) -> if (enabled && ready) EPG_INGEST_DELAY_MS else 0L }
                     .first { (enabled, ready) -> !enabled || ready }
-            if (request.first && preferences.pendingGuideRefresh == pending && epgRepository.refresh()) {
+            return request.first
+        }
+
+        private suspend fun refreshGuide(): Boolean {
+            preferences.lastGuideAttemptAt = System.currentTimeMillis()
+            val ok = epgRepository.refresh()
+            if (ok) preferences.lastGuideRefreshAt = System.currentTimeMillis()
+            return ok
+        }
+
+        private var freshnessJob: Job? = null
+
+        /** On launch and return to Strix: refresh a stale guide or playlist, behind the settle gate. */
+        private fun scheduleFreshnessCheck() {
+            if (freshnessJob?.isActive == true) return
+            freshnessJob =
+                viewModelScope.launch {
+                    if (awaitGuideWindow()) prefetchLogos()
+                    refreshGuideIfStale()
+                    refreshPlaylistIfStale()
+                }
+        }
+
+        private var logosPrefetched = false
+
+        /** Once per process, after playback settles: warm the logo cache for the first catalogue page. */
+        private suspend fun prefetchLogos() {
+            if (logosPrefetched) return
+            logosPrefetched = true
+            val page = channelRepository.catalogueWindow(query = "", offset = 0, limit = LOGO_PREFETCH)
+            val urls = page.channels.mapNotNullTo(LinkedHashSet()) { it.logoUrl }
+            ChannelLogos.prefetch(context, urls)
+        }
+
+        private suspend fun refreshGuideIfStale() {
+            if (!preferences.epgEnabled || preferences.pendingGuideRefresh != null || !awaitGuideWindow()) return
+            if (!guideIsStale(System.currentTimeMillis())) return
+            preferences.requestGuideRefresh()
+            val pending = preferences.pendingGuideRefresh
+            if (pending != null && refreshGuide()) {
                 preferences.finishGuideRefresh(pending)
                 guideRevision.value++
+            }
+        }
+
+        /** Older than 12 h or ending within 6 h; a missing or broken source is retried hourly at most. */
+        private suspend fun guideIsStale(now: Long): Boolean {
+            if (now - preferences.lastGuideAttemptAt < GUIDE_RETRY_MS) return false
+            val endsSoon = epgRepository.latestStopSec()?.let { it * 1000 < now + GUIDE_AHEAD_MS } ?: true
+            return endsSoon || now - preferences.lastGuideRefreshAt >= STALE_AFTER_MS
+        }
+
+        // Only during settled fullscreen playback, when the list is off screen, and only
+        // writes when a playlist changed (conditional GET), so the list never visibly reloads.
+        private suspend fun refreshPlaylistIfStale() {
+            if (System.currentTimeMillis() - preferences.lastPlaylistCheckAt < STALE_AFTER_MS) return
+            combine(foreground, mode, isPlaying) { active, screen, playing ->
+                active && screen == ScreenMode.Fullscreen && playing
+            }.distinctUntilChanged()
+                .debounce { settled -> if (settled) EPG_INGEST_DELAY_MS else 0L }
+                .first { it }
+            val source = credentialStore.current() ?: return
+            if (refreshing.value) return
+            refreshing.value = true
+            try {
+                when (channelRepository.refreshIfChanged(source)) {
+                    null -> preferences.lastPlaylistCheckAt = System.currentTimeMillis()
+                    is StrixResult.Success -> {
+                        preferences.lastPlaylistCheckAt = System.currentTimeMillis()
+                        catalogueRevision.value++
+                        preferences.requestGuideRefresh()
+                        schedulePendingGuide()
+                    }
+                    is StrixResult.Failure -> Unit
+                }
+            } finally {
+                refreshing.value = false
             }
         }
 
@@ -1002,5 +1220,14 @@ class ChannelsViewModel
 
             const val FULLSCREEN_EPG_DELAY_MS = 750L
             const val EPG_INGEST_DELAY_MS = 25_000L
+            const val LOGO_PREFETCH = 60
+            const val MAX_ROW_NOW = 16
+            const val MAX_ROW_NOW_CACHE = 200
+            const val MINUTE_MS = 60_000L
+            const val DEFAULT_CUSHION_SPEED = 0.96f
+            const val GENTLE_CUSHION_SPEED = 0.98f
+            const val STALE_AFTER_MS = 12 * 60 * 60 * 1000L
+            const val GUIDE_AHEAD_MS = 6 * 60 * 60 * 1000L
+            const val GUIDE_RETRY_MS = 60 * 60 * 1000L
         }
     }

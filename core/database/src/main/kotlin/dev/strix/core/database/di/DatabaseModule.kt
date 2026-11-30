@@ -19,6 +19,14 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    // Additive: existing rows keep null headers until the next playlist refresh.
+    internal val requestHeadersMigration =
+        object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE channels ADD COLUMN requestHeaders TEXT")
+            }
+        }
+
     private val keypadNumberMigration =
         object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -57,6 +65,7 @@ object DatabaseModule {
                 sourcePublicationMigration,
                 searchIndexMigration,
                 keypadNumberMigration,
+                requestHeadersMigration,
             ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 

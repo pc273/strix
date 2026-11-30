@@ -7,9 +7,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -27,14 +30,15 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
+import dev.strix.core.common.perf.PerfMarks
 import dev.strix.core.data.StorageStats
+import dev.strix.core.designsystem.theme.StrixTextSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -115,7 +119,6 @@ internal fun TvMenu(
 
     val guideStatus by vm.guideStatus.collectAsStateWithLifecycle()
     var epg by remember { mutableStateOf(vm.preferences.epgUrl) }
-    var auto by remember { mutableStateOf(vm.preferences.autoStream) }
     var lastWorking by remember { mutableStateOf(vm.preferences.preferLastWorking) }
     var fullscreen by remember { mutableStateOf(vm.preferences.startupFullscreen) }
     var startFav by remember { mutableStateOf(vm.preferences.startFavourites) }
@@ -124,6 +127,7 @@ internal fun TvMenu(
     LaunchedEffect(page) { if (page == "Manage addons") installed = vm.addonSettings(); if (page == "Storage") { storageConfirm = ""; maintenance() } }
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val homeLists by vm.homeListVisibility.collectAsStateWithLifecycle()
+    val lab by vm.playbackLab.collectAsStateWithLifecycle()
     val epgEnabled by vm.epgEnabled.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
@@ -134,6 +138,17 @@ internal fun TvMenu(
     val busy by vm.addonBusy.collectAsStateWithLifecycle()
     val favourites by vm.favourites.collectAsStateWithLifecycle()
     val back = remember { FocusRequester() }
+    // Opening a page focuses its first row; Back returns to the row that opened the child page.
+    val rowRequesters = remember { HashMap<Int, FocusRequester>() }
+    val returnRow = remember { HashMap<String, Int>() }
+    var restoring by remember { mutableStateOf(false) }
+    val settingsList = rememberLazyListState()
+
+    fun Modifier.menuRow(index: Int): Modifier {
+        val requester = rowRequesters.getOrPut(index) { FocusRequester() }
+        return focusRequester(requester).onFocusChanged { if (it.isFocused) returnRow[page] = index }
+    }
+
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     fun hideKeyboard() { keyboard?.hide(); focus.clearFocus(force = true); runCatching { back.requestFocus() } }
@@ -163,6 +178,7 @@ internal fun TvMenu(
 
     fun goBack() {
         hideKeyboard()
+        restoring = true
         if (page == "Add backup" && backupTarget != null) {
             backupTarget = null
             return
@@ -190,17 +206,26 @@ internal fun TvMenu(
     }
     fun choose(channel: Channel) { channelParent = page; selected = channel; page = "Channel" }
 
+    // TV always plays the first working stream; Sources picks one explicitly. The autoStream
+    // preference stays for mobile and for backups.
     fun play(channel: Channel) {
-        if (auto) {
-            vm.playAuto(channel)
-            onPlay()
-        } else {
-            selected = channel
-            page = "Sources"
-        }
+        vm.playAuto(channel)
+        onPlay()
     }
     BackHandler { goBack() }
-    LaunchedEffect(page, backupTarget) { runCatching { back.requestFocus() } }
+    LaunchedEffect(page, backupTarget) {
+        val target = if (restoring) returnRow[page] ?: 0 else 0
+        restoring = false
+        var focused = false
+        repeat(FOCUS_FRAMES) {
+            if (!focused) {
+                withFrameNanos { }
+                focused = rowRequesters[target]?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+            }
+        }
+        if (!focused) runCatching { back.requestFocus() }
+        PerfMarks.mark("menu_focus", if (focused) "$page row" else page)
+    }
     Column(
         Modifier.fillMaxSize().background(StrixPalette.Background).padding(horizontal = 40.dp, vertical = 28.dp)
             .wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth(),
@@ -222,26 +247,27 @@ internal fun TvMenu(
                 "Manage addons" -> stringResource(R.string.menu_manage_addons)
                 else -> page
             }
-            Text(title, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(title, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Title, fontWeight = FontWeight.Bold)
             GlassButton(stringResource(R.string.menu_back), { goBack() }, Modifier.focusRequester(back))
         }
         when (page) {
             "Menu" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { TvMenuRow(stringResource(R.string.menu_guide), onGuide) }
-                item { TvMenuRow(stringResource(R.string.menu_discover), { page = "Addons" }) }
-                item { TvMenuRow(stringResource(R.string.menu_library, library.size), { page = "Library" }) }
-                vm.focused()?.let { channel -> item { TvMenuRow(stringResource(R.string.menu_channel_options), { choose(channel) }) } }
-                item { TvMenuRow(stringResource(R.string.menu_settings), { page = "Settings" }) }
+                item { TvMenuRow(stringResource(R.string.menu_guide), onGuide, modifier = Modifier.menuRow(0)) }
+                item { TvMenuRow(stringResource(R.string.menu_discover), { page = "Addons" }, modifier = Modifier.menuRow(1)) }
+                item { TvMenuRow(stringResource(R.string.menu_library, library.size), { page = "Library" }, modifier = Modifier.menuRow(2)) }
+                vm.focused()?.let { channel ->
+                    item { TvMenuRow(stringResource(R.string.menu_channel_options), { choose(channel) }, modifier = Modifier.menuRow(3)) }
+                }
+                item { TvMenuRow(stringResource(R.string.menu_settings), { page = "Settings" }, modifier = Modifier.menuRow(4)) }
             }
             "Settings" -> {
                 val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                LazyColumn(state = settingsList, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                     item { TvSettingsHeading(stringResource(R.string.menu_playback)) }
-                    item { TvMenuRow(stringResource(R.string.menu_fullscreen), { fullscreen = !fullscreen; vm.preferences.startupFullscreen = fullscreen }, fullscreen) }
-                    item { TvMenuRow(stringResource(R.string.menu_start_favourites), { startFav = !startFav; vm.preferences.startFavourites = startFav }, startFav) }
-                    item { TvMenuRow(stringResource(R.string.menu_cycle), { vm.setCycle(!cycle) }, cycle) }
-                    item { TvMenuRow(stringResource(R.string.menu_auto_stream), { auto = !auto; vm.preferences.autoStream = auto }, auto) }
-                    item { TvMenuRow(stringResource(R.string.menu_prefer_last), { lastWorking = !lastWorking; vm.preferences.preferLastWorking = lastWorking }, lastWorking) }
+                    item { TvMenuRow(stringResource(R.string.menu_fullscreen), { fullscreen = !fullscreen; vm.preferences.startupFullscreen = fullscreen }, fullscreen, modifier = Modifier.menuRow(0)) }
+                    item { TvMenuRow(stringResource(R.string.menu_start_favourites), { startFav = !startFav; vm.preferences.startFavourites = startFav }, startFav, modifier = Modifier.menuRow(1)) }
+                    item { TvMenuRow(stringResource(R.string.menu_cycle), { vm.setCycle(!cycle) }, cycle, modifier = Modifier.menuRow(2)) }
+                    item { TvMenuRow(stringResource(R.string.menu_prefer_last), { lastWorking = !lastWorking; vm.preferences.preferLastWorking = lastWorking }, lastWorking, modifier = Modifier.menuRow(4)) }
                     item { TvSettingsHeading(stringResource(R.string.menu_home_lists)) }
                     item { TvMenuRow(stringResource(R.string.menu_show_all), { vm.setHomeListVisibility(homeLists.copy(allChannels = !homeLists.allChannels)) }, homeLists.allChannels) }
                     item { TvMenuRow(stringResource(R.string.menu_show_favourites), { vm.setHomeListVisibility(homeLists.copy(favourites = !homeLists.favourites)) }, homeLists.favourites) }
@@ -262,19 +288,23 @@ internal fun TvMenu(
                             }
                         }
                     }
+                    item { TvSettingsHeading(stringResource(R.string.menu_experimental)) }
+                    item { TvMenuRow(stringResource(R.string.menu_lab_stats), { vm.setPlaybackLab(lab.copy(statsOverlay = !lab.statsOverlay)) }, lab.statsOverlay) }
+                    item { TvMenuRow(stringResource(R.string.menu_lab_surface), { vm.setPlaybackLab(lab.copy(surfaceView = !lab.surfaceView)) }, lab.surfaceView) }
+                    item { TvMenuRow(stringResource(R.string.menu_lab_cushion), { vm.setPlaybackLab(lab.copy(gentleCushion = !lab.gentleCushion)) }, lab.gentleCushion) }
                     item { TvSettingsHeading(stringResource(R.string.menu_sources_storage)) }
                     item { TvMenuRow(stringResource(R.string.menu_change_sources), onSource) }
-                    item { TvMenuRow(stringResource(R.string.menu_manage_addons), { page = "Manage addons" }) }
+                    item { TvMenuRow(stringResource(R.string.menu_manage_addons), { page = "Manage addons" }, modifier = Modifier.menuRow(20)) }
                     item { TvMenuRow(stringResource(R.string.menu_refresh_channels), { vm.refreshCurrent(); onClose() }) }
                     item { TvMenuRow(stringResource(R.string.menu_sync_phone), onSync) }
-                    item { TvMenuRow(stringResource(R.string.menu_storage), { page = "Storage" }) }
-                    item { Text("Strix Live TV · v$version", color = StrixPalette.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
+                    item { TvMenuRow(stringResource(R.string.menu_storage), { page = "Storage" }, modifier = Modifier.menuRow(21)) }
+                    item { Text("Strix Live TV · v$version", color = StrixPalette.Muted, fontSize = StrixTextSize.Caption, modifier = Modifier.padding(top = 12.dp)) }
                 }
             }
             "Storage" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Text(if (storageBusy) stringResource(R.string.menu_working) else storageText, color = StrixPalette.OnBackground) }
                 item { Text(stringResource(R.string.menu_cache_hint), color = StrixPalette.Muted) }
-                item { GlassButton(stringResource(R.string.menu_storage_info), { maintenance() }) }
+                item { GlassButton(stringResource(R.string.menu_storage_info), { maintenance() }, Modifier.menuRow(0)) }
                 item { GlassButton(stringResource(R.string.menu_clear_images), { if (!storageBusy) storageConfirm = "images" }) }
                 item { GlassButton(stringResource(R.string.menu_clear_guide), { if (!storageBusy) storageConfirm = "guide" }) }
                 if (storageConfirm.isNotEmpty()) {
@@ -294,10 +324,11 @@ internal fun TvMenu(
             }
             "Manage addons" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (installed.isEmpty()) item { Text(stringResource(R.string.menu_no_addons), color = StrixPalette.Muted) }
-                items(installed, key = { it.first }) { (key, label) ->
+                items(installed.size, key = { installed[it].first }) { index ->
+                    val (key, label) = installed[index]
                     TvMenuRow(label, checked = key !in disabled, onClick = {
                         vm.setAddonEnabled(key, key in disabled); disabled = vm.preferences.disabledAddons
-                    })
+                    }, modifier = Modifier.menuRow(index))
                 }
             }
             "Addons", "Library" -> {
@@ -309,20 +340,23 @@ internal fun TvMenu(
                     Text(message, color = StrixPalette.Muted)
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(if (page == "Addons") results else library, key = { it.id.value }) { channel ->
-                        GlassButton("${if(channel.id.value in favourites) "★ " else ""}${channel.label} · ${channel.group.orEmpty()}", { choose(channel) })
+                    val entries = if (page == "Addons") results else library
+                    items(entries.size, key = { entries[it].id.value }) { index ->
+                        val channel = entries[index]
+                        val label = "${if (channel.id.value in favourites) "★ " else ""}${channel.label} · ${channel.group.orEmpty()}"
+                        GlassButton(label, { choose(channel) }, Modifier.menuRow(index))
                     }
                 }
             }
             "Channel" -> selected?.let { channel ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp) }
+                    item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body) }
                     item { Text(message, color = StrixPalette.Muted) }
-                    item { GlassButton(stringResource(R.string.menu_play), { play(channel) }) }
-                    item { GlassButton(stringResource(R.string.menu_sources), { page = "Sources" }) }
-                    item { GlassButton(if (channel.id.value in favourites) stringResource(R.string.menu_remove_fav) else stringResource(R.string.menu_add_fav), { vm.toggleChannelFavourite(channel) }) }
-                    item { GlassButton(stringResource(R.string.menu_edit_groups), { page = "Groups" }) }
-                    item { GlassButton(stringResource(R.string.menu_change_number), { numberText = vm.preferences.numbered(channel).remoteNumber.takeIf { it > 0 }?.toString().orEmpty(); page = "Number" }) }
+                    item { GlassButton(stringResource(R.string.menu_play), { play(channel) }, Modifier.menuRow(0)) }
+                    item { GlassButton(stringResource(R.string.menu_sources), { page = "Sources" }, Modifier.menuRow(1)) }
+                    item { GlassButton(if (channel.id.value in favourites) stringResource(R.string.menu_remove_fav) else stringResource(R.string.menu_add_fav), { vm.toggleChannelFavourite(channel) }, Modifier.menuRow(2)) }
+                    item { GlassButton(stringResource(R.string.menu_edit_groups), { page = "Groups" }, Modifier.menuRow(3)) }
+                    item { GlassButton(stringResource(R.string.menu_change_number), { numberText = vm.preferences.numbered(channel).remoteNumber.takeIf { it > 0 }?.toString().orEmpty(); page = "Number" }, Modifier.menuRow(4)) }
                     if (channel.id.value.startsWith("addon:")) {
                         item { GlassButton(if(library.any { it.id == channel.id }) stringResource(R.string.menu_in_library) else stringResource(R.string.menu_save_library), { vm.saveAddon(channel, false) }) }
                         if (library.any { it.id == channel.id }) item { GlassButton(stringResource(R.string.menu_remove_library), { vm.removeAddon(channel); page = "Library" }) }
@@ -361,10 +395,10 @@ internal fun TvMenu(
                             }
                         }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp) }
+                        item { Text(channel.label, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body) }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                GlassButton(stringResource(R.string.menu_backup), { addBackup(channel) })
+                                GlassButton(stringResource(R.string.menu_backup), { addBackup(channel) }, Modifier.menuRow(0))
                                 GlassButton(stringResource(R.string.menu_auto_first), {
                                     vm.playAuto(channel, reselectSources = true)
                                     onPlay()
@@ -389,7 +423,7 @@ internal fun TvMenu(
                                 chosenReference = source.reference
                                 page = "Streams"
                                 vm.loadStreams(channel, source.reference)
-                            })
+                            }, modifier = Modifier.menuRow(index + 2))
                             savedByReference[source.reference]?.let { saved ->
                                 SourceOrderButtons(saved, savedSources) { delta, remove ->
                                     editSource(channel, saved, delta, remove)
@@ -424,7 +458,7 @@ internal fun TvMenu(
                             GlassButton(stringResource(R.string.menu_cancel), { backupTarget = null })
                         }
                     } else {
-                        Text(channel.label, color = StrixPalette.OnBackground, fontSize = 20.sp)
+                        Text(channel.label, color = StrixPalette.OnBackground, fontSize = StrixTextSize.Body)
                         MenuField(pickQuery, stringResource(R.string.menu_search_saved), { pickQuery = it }, {
                             hideKeyboard()
                             localQuery = pickQuery
@@ -513,11 +547,16 @@ private fun SourceOrderButtons(
 
 @Composable
 private fun TvSettingsHeading(label: String) {
-    Text(label, color = StrixPalette.Primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+    Text(label, color = StrixPalette.Primary, fontSize = StrixTextSize.Caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
-private fun TvMenuRow(label: String, onClick: () -> Unit, checked: Boolean? = null) {
+private fun TvMenuRow(
+    label: String,
+    onClick: () -> Unit,
+    checked: Boolean? = null,
+    modifier: Modifier = Modifier,
+) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
@@ -527,7 +566,7 @@ private fun TvMenuRow(label: String, onClick: () -> Unit, checked: Boolean? = nu
             focusedContainerColor = StrixPalette.SurfaceVariant,
             pressedContainerColor = StrixPalette.SurfaceVariant,
         ),
-        modifier = Modifier.fillMaxWidth().focusRing(width = 2.dp, cornerRadius = 12.dp).semantics {
+        modifier = modifier.fillMaxWidth().focusRing(width = 2.dp, cornerRadius = 12.dp).semantics {
             if (checked != null) {
                 role = Role.Switch
                 toggleableState = ToggleableState(checked)
@@ -539,9 +578,9 @@ private fun TvMenuRow(label: String, onClick: () -> Unit, checked: Boolean? = nu
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(label, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = 16.sp)
+            Text(label, modifier = Modifier.weight(1f), color = StrixPalette.OnBackground, fontSize = StrixTextSize.Secondary)
             if (checked != null) {
-                Text(stringResource(if (checked) R.string.setting_on else R.string.setting_off), color = if (checked) StrixPalette.Primary else StrixPalette.Muted, fontSize = 14.sp)
+                Text(stringResource(if (checked) R.string.setting_on else R.string.setting_off), color = if (checked) StrixPalette.Primary else StrixPalette.Muted, fontSize = StrixTextSize.Caption)
             } else {
                 Canvas(Modifier.size(12.dp)) {
                     val start = Offset(size.width * .32f, 0f)
@@ -566,3 +605,6 @@ private fun MenuField(value: String, label: String, onChange: (String) -> Unit, 
         onDone = onDone,
     )
 }
+
+// Lazy rows appear a frame or two after a page switch.
+private const val FOCUS_FRAMES = 3

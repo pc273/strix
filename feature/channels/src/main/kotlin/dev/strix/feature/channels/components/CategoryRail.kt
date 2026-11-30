@@ -15,12 +15,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.focus.focusRing
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.feature.channels.ChannelsViewModel
 import dev.strix.feature.channels.R
 
@@ -84,7 +84,7 @@ private fun CategoryChip(
             Text(
                 text = label,
                 color = if (selected) StrixPalette.OnPrimary else StrixPalette.OnBackground,
-                fontSize = 13.sp,
+                fontSize = StrixTextSize.Caption,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )

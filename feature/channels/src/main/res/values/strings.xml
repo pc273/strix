@@ -16,6 +16,14 @@
     <string name="channels_up_next">Next · %1$s</string>
     <string name="channels_channel_unavailable">Channel unavailable</string>
     <string name="channels_retry_with_ok">Press OK to retry</string>
+    <string name="channels_buffering">Buffering…</string>
+    <string name="channels_retry">Retry</string>
+    <string name="menu_experimental">Experimental · Playback lab</string>
+    <string name="menu_lab_stats">Playback stats overlay</string>
+    <string name="menu_lab_surface">Fullscreen on SurfaceView (no zoom animation)</string>
+    <string name="menu_lab_cushion">Gentler buffer build-up (0.98× instead of 0.96×)</string>
+    <string name="channels_trying_backup">Trying backup %1$d of %2$d</string>
+    <string name="channels_retrying_in">Retrying in %1$d s · Press OK to retry now</string>
     <string name="channels_keypad_tuning">→ %1$s</string>
     <string name="channels_refresh_failed">Couldn\'t refresh channels</string>
 
@@ -39,7 +47,6 @@
     <string name="menu_fullscreen">Direct fullscreen startup</string>
     <string name="menu_start_favourites">Start in favourites</string>
     <string name="menu_cycle">Cycle channel navigation</string>
-    <string name="menu_auto_stream">Auto-play first working addon stream</string>
     <string name="menu_prefer_last">Prefer last working source</string>
     <string name="menu_home_lists">Home lists</string>
     <string name="menu_show_all">Show All channels</string>

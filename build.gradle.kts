@@ -16,7 +16,12 @@ plugins {
 // build artifacts (e.g. classes.jar) and fails the build with a FileSystemException.
 // Redirect every module's build output to a non-synced location under the user home
 // (next to the Gradle home) so builds are reliable. Source stays in the repo.
-val strixBuildRoot = file("${System.getProperty("user.home")}/.strix-build/${rootProject.name}")
+// STRIX_BUILD_ROOT lets a second checkout (benchmark worktree) build without sharing outputs.
+val strixBuildRoot =
+    file(
+        providers.environmentVariable("STRIX_BUILD_ROOT").orNull
+            ?: "${System.getProperty("user.home")}/.strix-build/${rootProject.name}",
+    )
 allprojects {
     layout.buildDirectory.set(
         layout.dir(

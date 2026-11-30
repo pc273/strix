@@ -66,4 +66,6 @@ data class ChannelEntity(
     /** Canonical category label (see ChannelClassifier) for the browse rail. */
     val category: String,
     val playlistNumberKey: String? = null,
+    /** Allow-listed player headers from the playlist (`Name: value` lines), usually null. */
+    val requestHeaders: String? = null,
 )

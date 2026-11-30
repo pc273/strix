@@ -1318,7 +1318,7 @@ class MainActivity : ComponentActivity() {
         val urls=(credentials.current() as? StreamSourceConfig.Combined)?.addonUrls.orEmpty()
         return if(ref.startsWith("addon:")){
             if(ChannelSources.allowed(ref,urls,prefs.disabledAddons,addons))addons.streams(ref,urls,allowMetadataFallback=!vod)else emptyList()
-        }else listOf(PlaybackOption(ref,title="IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
+        }else listOf(ChannelSources.iptvOption(ref,null,repository,"IPTV · ${runCatching{java.net.URI(ref).host}.getOrNull().orEmpty()}"))
     }
     private fun streamDialog(c:Channel,vod:Boolean,onlyReference:String?=null,onlyReferences:List<String>?=null,onPick:(StreamChoice)->Unit){
         if(!vod && onlyReference==null && onlyReferences==null){
@@ -1432,7 +1432,7 @@ class MainActivity : ComponentActivity() {
                 override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){if(player===p)pause.text=if(playWhenReady)"Pause"else "Play"}
             })
             if(automaticLive){
-                val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource);liveController=controller
+                val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource,network=dev.strix.core.player.playback.NetworkGate(this));liveController=controller
                 controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
                 pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream · choose Streams"}}}
                 var generation=0

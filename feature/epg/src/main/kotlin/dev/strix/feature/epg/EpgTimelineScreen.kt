@@ -1,7 +1,7 @@
 package dev.strix.feature.epg
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,14 +32,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -46,23 +50,34 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
+import dev.strix.core.common.perf.PerfMarks
+import dev.strix.core.designsystem.focus.focusFrame
+import dev.strix.core.designsystem.image.rememberLogoRequest
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.EpgProgramme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
@@ -76,6 +91,7 @@ fun EpgTimelineScreen(
     onBack: () -> Unit,
     onTuneChannel: (Channel) -> Unit,
     modifier: Modifier = Modifier,
+    playingChannel: Channel? = null,
 ) {
     val channels = viewModel.channels.collectAsLazyPagingItems()
     val listState = rememberLazyListState()
@@ -83,8 +99,17 @@ fun EpgTimelineScreen(
     val clock = viewModel.clock.collectAsStateWithLifecycle(initialValue = System.currentTimeMillis() / 1000)
     val window by remember(clock) { derivedStateOf(structuralEqualityPolicy()) { EpgTimelineWindow.at(clock.value) } }
 
+    // Open on the playing channel: its catalogue number is its row in this list.
+    val playingIndex = remember(playingChannel) { playingChannel?.channelNumber?.takeIf { it > 0 }?.minus(1) }
+    val playingFocus = remember { FocusRequester() }
+    var landed by remember { mutableStateOf(false) }
     LaunchedEffect(channels.itemCount) {
-        if (channels.itemCount > 0) runCatching { firstRowFocus.requestFocus() }
+        if (landed || channels.itemCount == 0) return@LaunchedEffect
+        landed = true
+        val focused =
+            playingIndex != null &&
+                focusPlaying(channels, listState, playingIndex, playingChannel, playingFocus)
+        if (focused || runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) PerfMarks.mark("guide_focus")
     }
 
     Column(
@@ -102,12 +127,22 @@ fun EpgTimelineScreen(
                     }
                 },
     ) {
-        Text(
-            text = stringResource(R.string.epg_title),
-            color = StrixPalette.OnBackground,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.epg_title),
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Title,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            val context = LocalContext.current
+            val clockFormat = remember(context) { DateFormat.getTimeFormat(context) }
+            Text(
+                text = clockFormat.format(clock.value * 1000),
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Body,
+            )
+        }
 
         Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
             Spacer(Modifier.width(LABEL_WIDTH.dp))
@@ -142,7 +177,12 @@ fun EpgTimelineScreen(
                         programmes = programmes,
                         window = rowWindow,
                         clock = clock,
-                        focusRequester = if (index == 0) firstRowFocus else null,
+                        focusRequester =
+                            when {
+                                index == playingIndex && channel.id == playingChannel?.id -> playingFocus
+                                index == 0 -> firstRowFocus
+                                else -> null
+                            },
                         onTune = { onTuneChannel(channel) },
                     )
                 }
@@ -151,12 +191,42 @@ fun EpgTimelineScreen(
     }
 }
 
+/** Scrolls the playing channel's row to the middle and focuses it; false if it is not there. */
+private suspend fun focusPlaying(
+    channels: LazyPagingItems<Channel>,
+    listState: LazyListState,
+    index: Int,
+    playing: Channel?,
+    focus: FocusRequester,
+): Boolean =
+    withTimeoutOrNull(LANDING_TIMEOUT_MS) {
+        if (index >= channels.itemCount) return@withTimeoutOrNull false
+        listState.scrollToItem(index)
+        snapshotFlow { channels.peek(index)?.id }.first { it != null }
+        if (channels.peek(index)?.id != playing?.id) return@withTimeoutOrNull false
+        val viewport = listState.layoutInfo.viewportSize.height
+        val row =
+            listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == index }
+                ?.size ?: 0
+        listState.scrollToItem(index, -((viewport - row).coerceAtLeast(0) / 2))
+        var focused = false
+        repeat(FOCUS_FRAMES) {
+            if (!focused) {
+                withFrameNanos { }
+                focused = runCatching { focus.requestFocus() }.getOrDefault(false)
+            }
+        }
+        focused
+    } == true
+
 @Composable
 private fun TimeAxis(
     startSec: Long,
     durationSec: Long,
     modifier: Modifier = Modifier,
 ) {
+    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
     BoxWithConstraints(modifier = modifier.fillMaxWidth().height(24.dp)) {
         val widthPx = constraints.maxWidth.toFloat()
         // One label per elapsed hour across the window (skip the far edge).
@@ -165,9 +235,9 @@ private fun TimeAxis(
             val fraction = (tick - startSec).toFloat() / durationSec
             val xPx = fraction * widthPx
             Text(
-                text = formatHour(tick),
+                text = formatHour(tick, is24Hour),
                 color = StrixPalette.Muted,
-                fontSize = 12.sp,
+                fontSize = StrixTextSize.Caption,
                 modifier = Modifier.offset { IntOffset(xPx.roundToInt(), 0) },
             )
             tick += SECONDS_PER_HOUR
@@ -184,8 +254,6 @@ private fun EpgRow(
     focusRequester: FocusRequester?,
     onTune: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(10.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
@@ -193,30 +261,48 @@ private fun EpgRow(
                 .fillMaxWidth()
                 .height(ROW_HEIGHT.dp)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused }
-                .clickable(role = Role.Button, onClick = onTune)
-                .then(
-                    if (focused) {
-                        Modifier.background(StrixPalette.Surface, rowShape).border(2.dp, StrixPalette.Primary, rowShape)
-                    } else {
-                        Modifier
-                    },
-                ),
+                // Shared focus style, drawn by a node: focus moves without recomposing rows.
+                .focusFrame(cornerRadius = 10.dp, fill = StrixPalette.Surface)
+                .clickable(role = Role.Button, onClick = onTune),
     ) {
-        Column(modifier = Modifier.width(LABEL_WIDTH.dp).padding(horizontal = 12.dp)) {
-            Text(
-                text = channel.remoteNumber.takeIf { it > 0 }?.toString() ?: "—",
-                color = if (focused) StrixPalette.Primary else StrixPalette.Muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-            )
-            Text(
-                channel.label,
-                color = StrixPalette.OnBackground,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-            )
+        Row(
+            modifier = Modifier.width(LABEL_WIDTH.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(LOGO_SIZE.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StrixPalette.LogoScrim),
+                contentAlignment = Alignment.Center,
+            ) {
+                channel.logoUrl?.let { logo ->
+                    AsyncImage(
+                        model = rememberLogoRequest(logo),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(4.dp),
+                    )
+                }
+            }
+            Column {
+                Text(
+                    text = channel.remoteNumber.takeIf { it > 0 }?.toString() ?: "—",
+                    color = StrixPalette.Muted,
+                    fontSize = StrixTextSize.Caption,
+                    maxLines = 1,
+                )
+                Text(
+                    channel.label,
+                    color = StrixPalette.OnBackground,
+                    fontSize = StrixTextSize.Caption,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         BoxWithConstraints(
@@ -233,7 +319,7 @@ private fun EpgRow(
                 Text(
                     text = stringResource(R.string.epg_no_guide),
                     color = StrixPalette.Muted,
-                    fontSize = 12.sp,
+                    fontSize = StrixTextSize.Caption,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
                 )
             } else {
@@ -254,10 +340,16 @@ private fun EpgRow(
                                     .padding(end = 3.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(StrixPalette.SurfaceVariant)
+                                    .drawCurrentHighlight(programme, clock)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text(programme.title, color = StrixPalette.OnBackground, fontSize = 12.sp, maxLines = 2)
+                            Text(
+                                programme.title,
+                                color = StrixPalette.OnBackground,
+                                fontSize = StrixTextSize.Caption,
+                                maxLines = 2,
+                            )
                         }
                     }
                 }
@@ -265,6 +357,15 @@ private fun EpgRow(
         }
     }
 }
+
+/** Tints the programme on air now; the clock is read while drawing, so a tick only redraws. */
+private fun Modifier.drawCurrentHighlight(
+    programme: EpgProgramme,
+    clock: State<Long>,
+): Modifier =
+    drawBehind {
+        if (clock.value in programme.startEpochSec until programme.endEpochSec) drawRect(StrixPalette.CurrentProgramme)
+    }
 
 private fun Modifier.drawNowMarker(
     window: EpgTimelineWindow,
@@ -301,12 +402,22 @@ private fun EpgRowSkeleton() {
     }
 }
 
-private fun formatHour(epochSec: Long): String {
+/** Hour labels follow the TV's 12/24-hour setting: "19:00" or "7 PM". */
+private fun formatHour(
+    epochSec: Long,
+    is24Hour: Boolean,
+): String {
     val time = Instant.ofEpochSecond(epochSec).atZone(ZoneId.systemDefault()).toLocalTime()
-    return "%02d:%02d".format(time.hour, time.minute)
+    return if (is24Hour) "%02d:%02d".format(time.hour, time.minute) else time.format(HOUR_12)
 }
 
-private const val ROW_HEIGHT = 72
+private val HOUR_12 = DateTimeFormatter.ofPattern("h a")
+
+private const val ROW_HEIGHT = 64
 private const val ROW_SPACING = 6
-private const val LABEL_WIDTH = 160
+private const val LABEL_WIDTH = 260
+private const val LOGO_SIZE = 40
 private const val MIN_BLOCK_PX = 6f
+
+private const val LANDING_TIMEOUT_MS = 3_000L
+private const val FOCUS_FRAMES = 4

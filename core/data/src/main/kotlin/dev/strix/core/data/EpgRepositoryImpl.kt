@@ -15,6 +15,7 @@ import dev.strix.core.model.epg.normalizeEpgId
 import dev.strix.core.network.xmltv.XmltvParser
 import dev.strix.core.network.xtream.XtreamClient
 import dev.strix.core.network.xtream.XtreamEpgEntry
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,7 +55,21 @@ class EpgRepositoryImpl
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?): Boolean = size > 256
         }
         private val refreshLock = Mutex()
+
+        // Guide ingest (download, XML parse, staging writes) runs on one background-priority
+        // thread so it never competes with decoding or remote input on a 2-core box.
+        private val ingestDispatcher by lazy {
+            java.util.concurrent.Executors
+                .newSingleThreadExecutor { task ->
+                    Thread({
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                        task.run()
+                    }, "strix-guide-ingest")
+                }.asCoroutineDispatcher()
+        }
         private var cacheEpoch = 0L
+
+        override suspend fun latestStopSec(): Long? = withContext(dispatchers.io) { epgDao.latestStopSec() }
 
         override suspend fun cachedProgrammeCount(): Int = withContext(dispatchers.io) { epgDao.count() }
 
@@ -162,7 +177,7 @@ class EpgRepositoryImpl
 
         override suspend fun refresh(): Boolean {
             if (!tvPreferences.epgEnabled) return false
-            return withContext(dispatchers.io) { refreshLock.withLock {
+            return withContext(ingestDispatcher) { refreshLock.withLock {
                 if (!tvPreferences.epgEnabled) return@withLock false
                 val currentSec = now() / 1000
                 val earliest = currentSec - 2 * 86400L

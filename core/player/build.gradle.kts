@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "dev.strix.core.player"
+    defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 }
 
 // Media3 wrapper: a factory that builds TV-tuned ExoPlayers (low-RAM LoadControl +
@@ -13,6 +14,7 @@ android {
 
 dependencies {
     implementation(projects.core.model)
+    implementation(projects.core.common)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource.okhttp)
@@ -20,6 +22,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
 
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)

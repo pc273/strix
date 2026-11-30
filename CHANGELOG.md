@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+## 0.9.0 — Playback recovery, quicker remote and a clearer TV look
+
+### Playback and remote controls
+
+- Play IPTV channels that need the player headers named in the playlist (`#EXTVLCOPT`, `http-user-agent`/`http-referrer` attributes, `#EXTHTTP` and `url|User-Agent=…`). Strix sends only User-Agent, Referer and Origin from a playlist, on every request of that stream. Refresh the playlist once after updating to pick them up.
+- A stream that recovered and then played for 30 seconds gets the full retry budget again, so a later blip is handled like the first one. A single IPTV source that loses its connection or returns a server error retries after 1, 2 and 4 seconds instead of once. After standby, Strix waits up to 10 seconds for Wi-Fi to reconnect before retrying.
+- A short rebuffer or reconnect keeps the last picture on screen with a small “Buffering…” label instead of going black, and Now/Next stays put. A new channel still shows no picture until its own first frame.
+- On TV, an unavailable channel now retries on its own after 5, 15, 30 and 60 seconds, then every 2 minutes for up to 10 minutes, and right away when the network comes back. The screen shows “Retrying in 15 s · Press OK to retry now”. Addon channels resolve fresh stream links on each attempt, so an addon that was slow or offline at startup recovers without pressing OK. Retries stop when you change channel, pause or leave Strix.
+- While Strix switches to a channel’s backup source, the spinner says “Trying backup 2 of 3”.
+- Live channels show “Channel unavailable” after 30 seconds if the initial tune or recovery still hasn’t found a working stream, even when several backups are slow. Automatic retries can still bring the channel back.
+- On TV, a quick run of CH+ or CH− presses shows each channel as you pass it and tunes only the one you stop on, so a burst no longer starts and drops several streams. A single press still tunes immediately.
+- On TV, holding OK in fullscreen opens Sources after half a second, while you are still holding it. Releasing OK no longer activates the first item in Sources.
+- In the TV menu, opening a page puts focus on its first option instead of Back, and Back returns you to the option you came from, including deep in Settings.
+- Remove the TV setting “Auto-play first working addon stream”. Play on TV always starts the first working stream; choose a specific one in Sources. The phone app keeps the setting, and backups still carry it.
+
+### Channel browsing and programme guide
+
+- Adding or removing a favourite no longer reloads All Channels or a category, so the list keeps its position and focus. Favourites and custom groups still update straight away.
+- Switching between the channel list, the TV guide, setup and sync is instant instead of fading over the video.
+- The TV guide opens on the channel you are watching instead of the first channel.
+- The programme guide refreshes itself when it is more than 12 hours old or runs out within 6 hours. The download waits until playback has settled and runs at low priority.
+- Playlists refresh themselves after 12 hours, only while a channel is playing fullscreen. When the provider reports the playlist is unchanged, Strix keeps the current list without rewriting it.
+
+### Look and feel (TV)
+
+- Larger, easier-to-read text across the TV app: channel names at 20 sp, nothing smaller than 16 sp, and page titles at 32 sp.
+- Channel rows are 64 dp with right-aligned numbers, a logo plate, the programme on now and a thin progress bar. A focused row lifts slightly with a blue frame, the same style used for buttons, menu rows and the guide.
+- The fullscreen banner shows the channel number badge, logo, name, the current programme with its times and progress, what is next, and the time.
+- The TV guide opens with logos, highlights what is on now and shows the time. Times in the guide and on the banner follow the TV’s 12- or 24-hour setting.
+- Loading shows a spinner, empty lists explain themselves, a failed refresh offers Retry, and an unavailable channel shows its message on a panel.
+- Header controls and buttons use solid surfaces. The sync screen focuses its button straight away and shows a larger QR code.
+- Visual effects behind video are cheaper: no shadow under the channel-number badge, and the zoom into fullscreen, the black backdrop and the banner fade no longer redraw the screen layout on every frame.
+
+### Playback lab (TV, Settings → Experimental)
+
+- A playback stats overlay shows the decoder, picture size and frame rate, dropped frames, rebuffers, buffered seconds, playback speed, display refresh rate, screen density and Android version, updated once a second. It is off by default and does nothing while off.
+- Try fullscreen on SurfaceView, which switches instantly instead of zooming, and a gentler 0.98× buffer build-up. Both are off by default; compare them with the overlay on your TV.
+
+### Performance
+
+- The TV app download is about 1 MB smaller (3.6 MB instead of 4.6 MB), and there is a third less code to load at startup.
+
 ## 0.8.0 — TV playback, channel navigation and guide
 
 ### Playback and remote controls

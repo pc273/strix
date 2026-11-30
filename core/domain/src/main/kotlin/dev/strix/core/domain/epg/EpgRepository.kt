@@ -25,6 +25,9 @@ interface EpgRepository {
      */
     suspend fun refresh(): Boolean
 
+    /** End of the latest stored programme (epoch seconds), or null when there is no guide. */
+    suspend fun latestStopSec(): Long? = null
+
     /** Explicit user maintenance, never invoked during app startup. */
     suspend fun cachedProgrammeCount(): Int = 0
     suspend fun clearCache() {}

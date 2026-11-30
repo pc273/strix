@@ -21,7 +21,7 @@ class KeypadZapControllerTest {
             val tuned = mutableListOf<Boolean>()
             val committed = mutableListOf<Int>()
             val queue =
-                ChannelStepQueue(this) { forward ->
+                ChannelStepQueue(this) { forward, _ ->
                     delay(10)
                     tuned += forward
                 }

@@ -73,15 +73,40 @@ class DefaultStrixPlayerFactory
         private val dataSourceFactory by lazy { OkHttpDataSource.Factory(streamingClient) }
         private val fastFallbackPolicy = DefaultLoadErrorHandlingPolicy(1)
 
-        override fun mediaSource(option: PlaybackOption, fastFallback: Boolean, startupTune: Boolean): MediaSource {
-            val factory = if (option.headers.isEmpty()) {
-                dataSourceFactory
-            } else {
-                val scopedClient = streamingClient.newBuilder()
-                    .addNetworkInterceptor(StreamRequestHeaders(option.url.toHttpUrl(), option.headers))
-                    .build()
-                OkHttpDataSource.Factory(scopedClient)
+        // Header-scoped factories share the streaming client's pool; reused across tunes
+        // (CH± over the same few header channels) instead of building a client each time.
+        private val scopedFactories =
+            object : LinkedHashMap<Pair<String?, Map<String, String>>, OkHttpDataSource.Factory>(8, 0.75f, true) {
+                override fun removeEldestEntry(
+                    eldest: MutableMap.MutableEntry<Pair<String?, Map<String, String>>, OkHttpDataSource.Factory>?,
+                ) = size > SCOPED_FACTORY_CACHE
             }
+
+        private fun scopedFactory(option: PlaybackOption): OkHttpDataSource.Factory {
+            val origin =
+                when (option.headerScope) {
+                    PlaybackOption.HeaderScope.Origin -> option.url.toHttpUrl()
+                    PlaybackOption.HeaderScope.Stream -> null
+                }
+            val key = origin?.let { "${it.scheme}://${it.host}:${it.port}" } to option.headers
+            return synchronized(scopedFactories) {
+                scopedFactories.getOrPut(key) {
+                    val client =
+                        streamingClient
+                            .newBuilder()
+                            .addNetworkInterceptor(StreamRequestHeaders(origin, option.headers))
+                            .build()
+                    OkHttpDataSource.Factory(client)
+                }
+            }
+        }
+
+        override fun mediaSource(
+            option: PlaybackOption,
+            fastFallback: Boolean,
+            startupTune: Boolean,
+        ): MediaSource {
+            val factory = if (option.headers.isEmpty()) dataSourceFactory else scopedFactory(option)
             val item = MediaItem.Builder().setUri(option.url)
                 .setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                     .setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
@@ -119,6 +144,7 @@ class DefaultStrixPlayerFactory
         private companion object {
             // A stalled feed still fails on read even with no overall call timeout.
             const val STREAM_READ_TIMEOUT_SECONDS = 30L
+            const val SCOPED_FACTORY_CACHE = 8
         }
     }
 

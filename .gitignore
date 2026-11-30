@@ -22,3 +22,7 @@ captures/
 *.keystore
 *.strixbackup
 .env
+bench-results/
+tools/bench/local.json
+tools/bench/media/
+__pycache__/

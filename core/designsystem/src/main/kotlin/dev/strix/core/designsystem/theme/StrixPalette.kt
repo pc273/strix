@@ -28,11 +28,6 @@ object StrixPalette {
     val FocusRing = Color(0xFFFFFFFF)
     val Error = Color(0xFFFF6B6B)
 
-    // Translucent fills used by [dev.strix.core.designsystem.glass]
-    val GlassHighlight = Color(0x1AFFFFFF) // ~10% white
-    val GlassLowlight = Color(0x0AFFFFFF) // ~4% white
-    val GlassBorder = Color(0x29FFFFFF) // ~16% white
-
     // Logo tiles
     val LogoScrim = Color(0x2EFFFFFF) // list logo background
     val LogoBorder = Color(0x40FFFFFF)
@@ -40,4 +35,10 @@ object StrixPalette {
 
     // Strong scrim for the on-screen channel-number OSD.
     val NumberOsd = Color(0xE60B0B0F)
+
+    // Guide: the programme on air now (a Primary-tinted SurfaceVariant).
+    val CurrentProgramme = Color(0xFF2A3360)
+
+    // Solid bars over video (programme banner, chips): one flat fill, no gradient or blur.
+    val ScrimBar = Color(0xF20B0B0F)
 }

@@ -16,6 +16,14 @@
     <string name="channels_up_next">Puis · %1$s</string>
     <string name="channels_channel_unavailable">Chaîne indisponible</string>
     <string name="channels_retry_with_ok">Appuyez sur OK pour réessayer</string>
+    <string name="channels_buffering">Mise en mémoire tampon…</string>
+    <string name="channels_retry">Réessayer</string>
+    <string name="channels_retrying_in">Nouvel essai dans %1$d s · OK pour réessayer maintenant</string>
+    <string name="channels_trying_backup">Essai de la source de secours %1$d sur %2$d</string>
+    <string name="menu_experimental">Expérimental · Labo lecture</string>
+    <string name="menu_lab_stats">Statistiques de lecture à l’écran</string>
+    <string name="menu_lab_surface">Plein écran sur SurfaceView (sans animation de zoom)</string>
+    <string name="menu_lab_cushion">Constitution du tampon plus douce (0,98× au lieu de 0,96×)</string>
     <string name="channels_keypad_tuning">→ %1$s</string>
     <string name="channels_refresh_failed">Impossible d\'actualiser les chaînes</string>
 
@@ -39,7 +47,6 @@
     <string name="menu_fullscreen">Démarrage en plein écran</string>
     <string name="menu_start_favourites">Démarrer dans les favoris</string>
     <string name="menu_cycle">Parcourir les chaînes en boucle</string>
-    <string name="menu_auto_stream">Lire automatiquement le premier flux disponible</string>
     <string name="menu_prefer_last">Préférer la dernière source utilisée</string>
     <string name="menu_home_lists">Listes d’accueil</string>
     <string name="menu_show_all">Afficher toutes les chaînes</string>

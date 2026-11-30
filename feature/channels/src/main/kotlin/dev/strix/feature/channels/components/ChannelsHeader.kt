@@ -23,11 +23,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import dev.strix.core.designsystem.focus.focusRing
 import dev.strix.core.designsystem.glass.glass
 import dev.strix.core.designsystem.theme.StrixPalette
+import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.feature.channels.R
 
 /**
@@ -61,14 +61,14 @@ fun ChannelsHeader(
             Text(
                 text = stringResource(R.string.channels_brand),
                 color = StrixPalette.OnBackground,
-                fontSize = 30.sp,
+                fontSize = StrixTextSize.Title,
                 fontWeight = FontWeight.Bold,
             )
             if (channelCount > 0) {
                 Text(
                     text = pluralStringResource(R.plurals.channels_count, channelCount, channelCount),
                     color = StrixPalette.Muted,
-                    fontSize = 13.sp,
+                    fontSize = StrixTextSize.Caption,
                 )
             }
         }
@@ -108,7 +108,7 @@ private fun SearchField(
         singleLine = true,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onDone() }),
-        textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = 16.sp),
+        textStyle = TextStyle(color = StrixPalette.OnBackground, fontSize = StrixTextSize.Secondary),
         cursorBrush = SolidColor(StrixPalette.OnBackground),
         modifier =
             modifier
@@ -120,7 +120,7 @@ private fun SearchField(
                 Text(
                     text = stringResource(R.string.channels_search_hint),
                     color = StrixPalette.Muted,
-                    fontSize = 16.sp,
+                    fontSize = StrixTextSize.Secondary,
                 )
             }
             inner()
