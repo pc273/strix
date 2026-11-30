@@ -1,7 +1,5 @@
 # Strix changelog
 
-## Unreleased
-
 ## 0.9.0 — Playback recovery, quicker remote and a clearer TV look
 
 ### Playback and remote controls
