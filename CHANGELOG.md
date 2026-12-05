@@ -1,7 +1,5 @@
 # Strix changelog
 
-## Unreleased
-
 ## 0.9.1 — Source switching, frozen-picture recovery and clearer guide text
 
 ### Playback and remote controls
