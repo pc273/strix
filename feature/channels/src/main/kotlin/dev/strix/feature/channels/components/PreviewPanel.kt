@@ -1,28 +1,29 @@
 package dev.strix.feature.channels.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,12 +37,12 @@ import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
 import dev.strix.feature.channels.R
-import kotlinx.coroutines.delay
 
 /**
- * The side preview: logo slot (the floating player docks over it), now/next title,
- * a slowly auto-scrolling synopsis, and the upcoming programme. Reports its logo-slot
- * bounds via [onSlotBounds] so the fullscreen scene knows where to morph from.
+ * The side preview: logo slot (the floating player docks over it), then the programme on
+ * now (time, title, synopsis) and what is next. The focused row already shows the channel
+ * name, so the panel spends its height on the guide; long text ends with "…". Reports its
+ * logo-slot bounds via [onSlotBounds] so the fullscreen scene knows where to morph from.
  */
 @Composable
 fun PreviewPanel(
@@ -52,24 +53,12 @@ fun PreviewPanel(
 ) {
     channel ?: return
     val current = epg?.current
-    val description = current?.description
-    val descScroll = rememberScrollState()
-
-    // After focus settles, slowly scroll the synopsis so it can be read in full.
-    LaunchedEffect(description) {
-        descScroll.scrollTo(0)
-        if (!description.isNullOrBlank()) {
-            delay(DESC_SCROLL_DELAY_MS)
-            val max = descScroll.maxValue
-            if (max > 0) {
-                descScroll.animateScrollTo(max, tween(max * DESC_SCROLL_MS_PER_PX, easing = LinearEasing))
-            }
-        }
-    }
+    val context = LocalContext.current
+    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
 
     Column(
         modifier = modifier.background(StrixPalette.Surface, RoundedCornerShape(20.dp)).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier =
@@ -99,57 +88,76 @@ fun PreviewPanel(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (channel.remoteNumber > 0) {
-                Text(channel.remoteNumber.toString(), color = StrixPalette.Primary, fontSize = StrixTextSize.Caption)
+        if (current == null) {
+            // Without guide data there is room for the name.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (channel.remoteNumber > 0) {
+                    Text(
+                        channel.remoteNumber.toString(),
+                        color = StrixPalette.Primary,
+                        fontSize = StrixTextSize.Caption,
+                    )
+                }
+                Text(
+                    channel.label,
+                    color = StrixPalette.OnBackground,
+                    fontSize = StrixTextSize.Secondary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                channel.label,
-                color = StrixPalette.OnBackground,
-                fontSize = StrixTextSize.Secondary,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (current != null) {
-            Text(
-                text = current.title,
-                color = StrixPalette.OnBackground,
-                fontSize = StrixTextSize.Secondary,
-                maxLines = 2,
-            )
-        } else {
             Text(
                 text = stringResource(R.string.channels_no_programme),
                 color = StrixPalette.Muted,
                 fontSize = StrixTextSize.Caption,
             )
-        }
-
-        if (!description.isNullOrBlank()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(descScroll)) {
-                Text(
-                    text = description,
-                    color = StrixPalette.Muted,
-                    fontSize = StrixTextSize.Caption,
-                    lineHeight = 22.sp,
-                )
-            }
+            Spacer(Modifier.weight(1f))
         } else {
-            Box(modifier = Modifier.weight(1f))
-        }
-
-        epg?.next?.let { next ->
+            val start = timeFormat.format(current.startEpochSec * 1000)
             Text(
-                text = stringResource(R.string.channels_up_next, next.title),
+                text = "$start–${timeFormat.format(current.endEpochSec * 1000)}",
                 color = StrixPalette.Muted,
                 fontSize = StrixTextSize.Caption,
                 maxLines = 1,
+            )
+            Text(
+                text = current.title,
+                color = StrixPalette.OnBackground,
+                fontSize = StrixTextSize.Secondary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // The synopsis shows as many whole lines as the remaining height allows, then "…".
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val lineHeight = with(LocalDensity.current) { SYNOPSIS_LINE_HEIGHT.toDp() }
+                val lines = (maxHeight / lineHeight).toInt()
+                val synopsis = current.description
+                if (lines > 0 && !synopsis.isNullOrBlank()) {
+                    Text(
+                        text = synopsis,
+                        color = StrixPalette.Muted,
+                        fontSize = StrixTextSize.Caption,
+                        lineHeight = SYNOPSIS_LINE_HEIGHT,
+                        maxLines = lines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        epg?.next?.let { next ->
+            val upNext = "${timeFormat.format(next.startEpochSec * 1000)} ${next.title}"
+            Text(
+                text = stringResource(R.string.channels_up_next, upNext),
+                color = StrixPalette.Muted,
+                fontSize = StrixTextSize.Caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-private const val DESC_SCROLL_DELAY_MS = 2_000L
-private const val DESC_SCROLL_MS_PER_PX = 40
+private val SYNOPSIS_LINE_HEIGHT = 22.sp

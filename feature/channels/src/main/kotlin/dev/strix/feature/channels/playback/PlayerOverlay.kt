@@ -134,7 +134,6 @@ fun PlayerOverlay(
                 }
                 ProgrammeProgress(now.startEpochSec, now.endEpochSec, nowSec, Modifier.width(PROGRESS_WIDTH.dp))
             }
-            source?.let { SourceLine(it) }
             epg?.next?.let {
                 val next = "${timeFormat.format(it.startEpochSec * 1000)} ${it.title}"
                 Text(
@@ -145,6 +144,7 @@ fun PlayerOverlay(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            source?.let { SourceLine(it) }
         }
         Text(
             text = timeFormat.format(nowSec * 1000),

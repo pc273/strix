@@ -8,6 +8,11 @@
 - In fullscreen on TV, Right plays the channel’s next source and Left the previous one. On a channel with a single source, either key reconnects it. Up, Down, CH+ and CH− still change channel.
 - The fullscreen banner shows which source is playing, for example “Source 2 of 3 · IPTV · example.com”, and the Sources page marks it “▶ Playing”. The phone player shows the same in its status line.
 
+### Channel browsing and programme guide
+
+- The preview beside the channel list spends its space on the guide: the programme’s time, its title on up to two lines, as much of the synopsis as fits, and what is next. Long text ends with “…” instead of being cut off, and the synopsis no longer scrolls by itself. The channel name still appears there when there is no guide data.
+- In the TV guide, titles that do not fit a short programme end with “…” instead of breaking in the middle of a word.
+
 ### Playback lab (TV, Settings → Experimental)
 
 - Type how many seconds of settled fullscreen playback Strix waits before preparing the channel list (0–60, default 15).

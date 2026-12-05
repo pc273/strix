@@ -164,9 +164,26 @@ def build_playlists(master, media):
         kind = {9: "b404", 10: "bhang", 11: "bseg403"}.get(i, "backup")
         backups.append(
             f'#EXTINF:-1 tvg-id="Bench{n:02}.in" group-title="Backup - Bench" tvg-chno="{10000 + i}" '
-            f'tvg-name="Bench {n:02} backup",Bench {n:02} backup')
+            f'tvg-name="Bench {n:02}",Bench {n:02}')  # same live identity as the primary, so Strix groups it
         backups.append(f"{media}/{kind}/{n}/index.m3u8")
     return ("\n".join(lines) + "\n").encode(), ("\n".join(backups) + "\n").encode()
+
+
+LONG_TITLES = ["Prime Time News: Election Results Special with Live Analysis from Every Constituency",
+               "Superhit Marathi Movie Premiere – Family Drama (2024)",
+               "Wildlife Diaries: The Great Migration Across the Serengeti, Part 3"]
+LONG_DESC = ("Reporters and analysts follow the counting through the evening, with interviews from party "
+             "offices, a constituency-by-constituency breakdown, viewer questions and a look at what the "
+             "result means for state politics over the coming months.")
+
+
+def programme_title(n, i):
+    # Odd channels carry long, realistic listings so truncation shows up in screenshots.
+    return LONG_TITLES[(n + i) % len(LONG_TITLES)] if n % 2 else f"Bench {n:02} programme {i}"
+
+
+def programme_desc(n, i):
+    return LONG_DESC if n % 2 else f"Synthetic listing {i}."
 
 
 def build_epg(stale):
@@ -183,7 +200,7 @@ def build_epg(stale):
             nxt = t + dt.timedelta(minutes=30 if n % 3 else 60)
             root.append(
                 f'<programme channel="Bench{n:02}.in" start="{t.strftime(fmt)}" stop="{nxt.strftime(fmt)}">'
-                f"<title>Bench {n:02} programme {i}</title><desc>Synthetic listing {i}.</desc></programme>")
+                f"<title>{programme_title(n, i)}</title><desc>{programme_desc(n, i)}</desc></programme>")
             t, i = nxt, i + 1
     root.append("</tv>")
     return "\n".join(root).encode()
