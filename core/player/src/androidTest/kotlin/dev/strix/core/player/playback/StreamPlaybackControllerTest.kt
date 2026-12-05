@@ -155,6 +155,52 @@ class StreamPlaybackControllerTest {
             assertEquals(StreamPlaybackController.Picture.Unavailable, controller.picture.value)
         }
 
+    @Test
+    fun leftAndRightStepThroughSourcesAndWrapAround() =
+        testPlayback { controller, player ->
+            var backupLookups = 0
+            controller.play("channel", {
+                PlaybackReferences(listOf("a")) {
+                    backupLookups++
+                    listOf("b", "c")
+                }
+            }, { source -> listOf(option(source)) })
+            runCurrent()
+            player.showFirstFrame()
+            // A healthy first source never looks up its backups.
+            assertEquals(0, backupLookups)
+            assertEquals(StreamPlaybackController.CurrentSource("a", 1, null, null), controller.currentSource.value)
+
+            controller.switchSource(forward = true)
+            runCurrent()
+            assertEquals(1, backupLookups)
+            assertEquals(StreamPlaybackController.CurrentSource("b", 2, 3, null), controller.currentSource.value)
+
+            controller.switchSource(forward = false)
+            runCurrent()
+            assertEquals("a", controller.currentSource.value?.reference)
+            controller.switchSource(forward = false)
+            runCurrent()
+            assertEquals("c", controller.currentSource.value?.reference)
+            assertEquals(null, controller.sourceAttempt.value)
+        }
+
+    @Test
+    fun aSingleSourceReconnectsOnLeftOrRight() =
+        testPlayback { controller, player ->
+            controller.play("channel", { PlaybackReferences(listOf("a")) { emptyList() } }, { source ->
+                listOf(option(source))
+            })
+            runCurrent()
+            player.showFirstFrame()
+            assertEquals(1, player.prepares)
+
+            controller.switchSource(forward = true)
+            runCurrent()
+            assertEquals(2, player.prepares)
+            assertEquals(StreamPlaybackController.CurrentSource("a", 1, 1, null), controller.currentSource.value)
+        }
+
     private fun testPlayback(block: suspend TestScope.(StreamPlaybackController, TestPlayer) -> Unit) =
         runTest {
             val player = TestPlayer()

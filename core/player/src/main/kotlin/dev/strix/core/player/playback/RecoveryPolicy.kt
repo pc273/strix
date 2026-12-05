@@ -11,6 +11,9 @@ internal object RecoveryPolicy {
     /** Longest wait for a usable network before the first attempt after standby or start. */
     const val NETWORK_WAIT_MS = 10_000L
 
+    /** No new video frame for this long while the clock runs counts as a frozen stream. */
+    const val FROZEN_VIDEO_MS = 8_000L
+
     /** Time for a live tune or recovery to get playback going across all sources. */
     const val PLAYBACK_ATTEMPT_TIMEOUT_MS = 30_000L
 
@@ -45,6 +48,7 @@ internal object RecoveryPolicy {
             "ERROR_CODE_TIMEOUT",
             "ERROR_CODE_BEHIND_LIVE_WINDOW",
             "no_playback_progress",
+            "video_frozen",
             "stream_ended",
         )
 

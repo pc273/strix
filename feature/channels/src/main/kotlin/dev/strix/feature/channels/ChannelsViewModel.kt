@@ -120,6 +120,16 @@ class ChannelsViewModel
         /** While unavailable: when Strix retries on its own (elapsedRealtime), or null. */
         val nextRetryAtMs: StateFlow<Long?> = controller.nextRetryAtMs
 
+        /** The source playing now, for the banner, the Sources page and Left/Right switching. */
+        val currentSource: StateFlow<StreamPlaybackController.CurrentSource?> = controller.currentSource
+
+        /** Fullscreen Left/Right: next or previous source; a single-source channel reconnects. */
+        fun switchSource(forward: Boolean) {
+            if (mode.value != ScreenMode.Fullscreen || !foreground.value) return
+            cancelChannelSteps()
+            controller.switchSource(forward)
+        }
+
         /** Which backup is being tried after the first source failed, for the spinner caption. */
         val sourceAttempt: StateFlow<StreamPlaybackController.SourceAttempt?> = controller.sourceAttempt
 
@@ -159,6 +169,20 @@ class ChannelsViewModel
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                 initialValue = System.currentTimeMillis() / 1000,
             )
+
+        private val mutableListWarmupSeconds = MutableStateFlow(preferences.listWarmupSeconds)
+
+        /** How long settled fullscreen playback runs before the list is prepared (Experimental). */
+        val listWarmupSeconds: StateFlow<Int> = mutableListWarmupSeconds.asStateFlow()
+
+        /** Saves a typed warm-up; false unless it is a whole number of seconds from 0 to 60. */
+        fun setListWarmupSeconds(text: String): Boolean {
+            val seconds = text.trim().toIntOrNull()
+            if (seconds == null || seconds !in 0..TvPreferences.MAX_LIST_WARMUP_SECONDS) return false
+            preferences.listWarmupSeconds = seconds
+            mutableListWarmupSeconds.value = seconds
+            return true
+        }
 
         /** Playback lab switches (Settings > Experimental); defaults keep today's behaviour. */
         data class PlaybackLab(

@@ -33,6 +33,7 @@ import dev.strix.core.designsystem.theme.StrixSpacing
 import dev.strix.core.designsystem.theme.StrixTextSize
 import dev.strix.core.model.Channel
 import dev.strix.core.model.epg.NowNext
+import dev.strix.core.player.playback.StreamPlaybackController
 import dev.strix.feature.channels.R
 
 /**
@@ -46,6 +47,7 @@ fun PlayerOverlay(
     channel: Channel,
     epg: NowNext?,
     modifier: Modifier = Modifier,
+    source: StreamPlaybackController.CurrentSource? = null,
 ) {
     val nowSec = remember(channel.id, epg) { System.currentTimeMillis() / 1000 }
     // Follows the TV's 12/24-hour setting, like the guide.
@@ -142,6 +144,7 @@ fun PlayerOverlay(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            source?.let { SourceLine(it) }
         }
         Text(
             text = timeFormat.format(nowSec * 1000),
@@ -151,6 +154,21 @@ fun PlayerOverlay(
             modifier = Modifier.align(Alignment.Top),
         )
     }
+}
+
+/** "Source 2 of 3 · IPTV · cdn.example.com"; the total appears once backups have been looked up. */
+@Composable
+private fun SourceLine(source: StreamPlaybackController.CurrentSource) {
+    val position =
+        source.total?.let { stringResource(R.string.channels_source_of, source.number, it) }
+            ?: stringResource(R.string.channels_source, source.number)
+    Text(
+        text = listOfNotNull(position, source.title).joinToString(" · "),
+        color = StrixPalette.Muted,
+        fontSize = StrixTextSize.Caption,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** A 3 dp progress track; drawn once, no animation. */
@@ -178,11 +196,13 @@ private const val PROGRESS_WIDTH = 360
 fun PlayerOverlayContainer(
     channel: Channel,
     epg: NowNext?,
+    source: StreamPlaybackController.CurrentSource? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         PlayerOverlay(
             channel = channel,
             epg = epg,
+            source = source,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }

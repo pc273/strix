@@ -126,7 +126,7 @@ object ChannelSources {
         return PlaybackOption(
             url = reference,
             headers = PlaylistHeaders.decode(encoded),
-            title = title,
+            title = title ?: "IPTV · ${runCatching { java.net.URI(reference).host }.getOrNull().orEmpty()}",
             headerScope = PlaybackOption.HeaderScope.Stream,
         )
     }

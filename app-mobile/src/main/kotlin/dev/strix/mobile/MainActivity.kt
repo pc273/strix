@@ -1434,7 +1434,10 @@ class MainActivity : ComponentActivity() {
             if(automaticLive){
                 val controller=StreamPlaybackController(p,lifecycleScope,factory::mediaSource,network=dev.strix.core.player.playback.NetworkGate(this));liveController=controller
                 controller.configureBuffer(source?.bufferSeconds?:10,source?.lowRam?:true)
-                pictureJob=lifecycleScope.launch{controller.picture.collect{status.text=when(it){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->"Playing";StreamPlaybackController.Picture.Unavailable->"No working stream · choose Streams"}}}
+                // "Playing · Source 2 of 3 · IPTV · host": the same source the TV banner shows.
+                pictureJob=lifecycleScope.launch{kotlinx.coroutines.flow.combine(controller.picture,controller.currentSource){picture,source->picture to source}.collect{(picture,source)->
+                    val playing=listOfNotNull("Playing",source?.let{s->if(s.total!=null)"Source ${s.number} of ${s.total}" else "Source ${s.number}"},source?.title).joinToString(" · ")
+                    status.text=when(picture){StreamPlaybackController.Picture.Connecting->"Connecting…";StreamPlaybackController.Picture.Playing->playing;StreamPlaybackController.Picture.Unavailable->"No working stream · choose Streams"}}}
                 var generation=0
                 fun startLive(choice:StreamChoice?){
                     controller.play("${c.id.value}:${++generation}",{

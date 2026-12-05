@@ -195,6 +195,10 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
     var labSurfaceView: Boolean
         get() = prefs.getBoolean("lab_surface_view", false)
         set(value) { prefs.edit().putBoolean("lab_surface_view", value).apply() }
+    /** Seconds of settled fullscreen playback before the channel list is prepared (0-60, default 15). */
+    var listWarmupSeconds: Int
+        get() = prefs.getInt("list_warmup_seconds", DEFAULT_LIST_WARMUP_SECONDS).coerceIn(0, MAX_LIST_WARMUP_SECONDS)
+        set(value) { prefs.edit().putInt("list_warmup_seconds", value.coerceIn(0, MAX_LIST_WARMUP_SECONDS)).apply() }
     var labGentleCushion: Boolean
         get() = prefs.getBoolean("lab_gentle_cushion", false)
         set(value) { prefs.edit().putBoolean("lab_gentle_cushion", value).apply() }
@@ -222,4 +226,9 @@ class TvPreferences @Inject constructor(@ApplicationContext context: Context) {
                 json.keys().asSequence().associateWith { json.getString(it) }
             }.getOrDefault(emptyMap())
         set(value) { prefs.edit().putString("playlist_validators", org.json.JSONObject(value).toString()).apply() }
+
+    companion object {
+        const val DEFAULT_LIST_WARMUP_SECONDS = 15
+        const val MAX_LIST_WARMUP_SECONDS = 60
+    }
 }

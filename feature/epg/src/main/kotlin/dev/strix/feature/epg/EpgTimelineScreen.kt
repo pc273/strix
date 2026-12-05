@@ -349,6 +349,7 @@ private fun EpgRow(
                                 color = StrixPalette.OnBackground,
                                 fontSize = StrixTextSize.Caption,
                                 maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
