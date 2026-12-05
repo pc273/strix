@@ -424,6 +424,9 @@ def install(apk, fresh=True):
     """Install a build. Fresh (default) clears data and re-imports the fixture, so builds with
     different database versions can alternate and every block starts from the same state."""
     log(f"install {apk}")
+    if fresh:
+        # Data is re-imported anyway; uninstalling first also lets builds with any versionCode alternate.
+        b.adb("uninstall", b.PKG, check=False)
     b.adb("install", "-r", str(apk), timeout=180)
     if fresh:
         b.ensure_network()
