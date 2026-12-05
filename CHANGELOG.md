@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.1 — Source switching, frozen-picture recovery and clearer guide text
+
 ### Playback and remote controls
 
 - If a channel’s picture freezes while the stream keeps running, Strix treats it as a failed stream after about 8 seconds: it moves to the next source, or reconnects a channel that has only one. A provider that keeps sending the same still image cannot be detected this way.
