@@ -107,6 +107,7 @@ fun ChannelsScreen(
     val buffering by viewModel.buffering.collectAsStateWithLifecycle()
     val nextRetryAt by viewModel.nextRetryAtMs.collectAsStateWithLifecycle()
     val sourceAttempt by viewModel.sourceAttempt.collectAsStateWithLifecycle()
+    val currentSource by viewModel.currentSource.collectAsStateWithLifecycle()
     val playbackLab by viewModel.playbackLab.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val landing by viewModel.pendingLanding.collectAsStateWithLifecycle()
@@ -115,12 +116,14 @@ fun ChannelsScreen(
     val browsing = !starting && mode == ScreenMode.Browsing && !menu
     val canWarmCatalogue = !starting && !menu && mode == ScreenMode.Fullscreen && isPlaying
     var catalogueEnabled by remember { mutableStateOf(false) }
+    val warmupSeconds by viewModel.listWarmupSeconds.collectAsStateWithLifecycle()
     LaunchedEffect(browsing, canWarmCatalogue) {
         if (catalogueEnabled) return@LaunchedEffect
         when {
             browsing -> catalogueEnabled = true
             canWarmCatalogue -> {
-                delay(CATALOGUE_WARMUP_MS)
+                // Prepared after settled playback (Settings > Experimental, default 15 s).
+                delay(warmupSeconds * 1_000L)
                 catalogueEnabled = true
             }
         }
@@ -489,6 +492,8 @@ fun ChannelsScreen(
             onRetry = viewModel::retryPlayback,
             onProgrammeInfo = viewModel::onProgrammeInfo,
             onChannelStep = viewModel::cycleChannel,
+            onSourceStep = viewModel::switchSource,
+            currentSource = currentSource,
             onOptions = {
                 if (viewModel.focused() != null) {
                     sourceMenu = true
@@ -553,5 +558,4 @@ private const val PREVIEW_EXIT_MS = 220
 
 // Generous budget so a cold far jump (paging load + compose) still lands focus.
 private const val LANDING_TIMEOUT_MS = 3_000L
-private const val CATALOGUE_WARMUP_MS = 15_000L
 private const val ROW_NOW_SETTLE_MS = 400L

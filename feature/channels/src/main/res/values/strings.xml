@@ -135,4 +135,11 @@
     <string name="menu_library_title">Library</string>
     <string name="menu_title">Menu</string>
     <string name="menu_group_name">Group name</string>
+    <string name="channels_source_of">Source %1$d of %2$d</string>
+    <string name="channels_source">Source %1$d</string>
+    <string name="menu_now_playing">▶ Playing</string>
+    <string name="menu_list_warmup">Channel list warm-up: %1$d s after playback starts</string>
+    <string name="menu_list_warmup_hint">Seconds before the channel list is prepared (0–60)</string>
+    <string name="menu_list_warmup_saved">Saved. Applies from the next channel start.</string>
+    <string name="menu_list_warmup_invalid">Type a whole number of seconds from 0 to 60.</string>
 </resources>

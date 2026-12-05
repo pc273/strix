@@ -35,6 +35,17 @@ class StreamPlaybackController(
 ) {
     enum class Picture { Connecting, Playing, Unavailable }
 
+    /**
+     * The source playing now: its [number] in this channel's source order, the [total] once the
+     * backups have been looked up (they stay lazy, so null on a healthy first source), and a label.
+     */
+    data class CurrentSource(
+        val reference: String,
+        val number: Int,
+        val total: Int?,
+        val title: String?,
+    )
+
     /** Backup [number] of [total] being tried after the first source failed. */
     data class SourceAttempt(
         val number: Int,
@@ -56,6 +67,19 @@ class StreamPlaybackController(
     /** While Unavailable: when the next automatic retry runs (elapsedRealtime), or null when none is planned. */
     private val mutableNextRetryAt = MutableStateFlow<Long?>(null)
     val nextRetryAtMs: StateFlow<Long?> = mutableNextRetryAt.asStateFlow()
+    private val mutableCurrentSource = MutableStateFlow<CurrentSource?>(null)
+    val currentSource: StateFlow<CurrentSource?> = mutableCurrentSource.asStateFlow()
+
+    // A Left/Right source step: the source order at the time and the source to step from.
+    private class SourceStep(
+        val forward: Boolean,
+        val from: String?,
+        val refs: List<String>,
+        val remaining: (suspend () -> List<String>)?,
+    )
+
+    private var manualSource = false
+    private val frameStall = FrameStallDetector()
     private val mutableSourceAttempt = MutableStateFlow<SourceAttempt?>(null)
     val sourceAttempt: StateFlow<SourceAttempt?> = mutableSourceAttempt.asStateFlow()
     private var unavailableRetry: Job? = null
@@ -170,6 +194,12 @@ class StreamPlaybackController(
                 val now = SystemClock.elapsedRealtime()
                 if (player.playbackState == Player.STATE_READY && player.isPlaying) {
                     val position = player.currentPosition
+                    // A stream whose clock runs while no new video frames reach the screen is
+                    // frozen even though nothing fails; treat it like any other failure.
+                    if (frameStall.isFrozen(now, renderedVideoFrames(), position)) {
+                        recover("video_frozen", null)
+                        continue
+                    }
                     if (kotlin.math.abs(position - lastPosition) > 150) {
                         // Audio-only playback and a preview without a surface can also make progress.
                         cancelAttemptDeadline()
@@ -215,6 +245,14 @@ class StreamPlaybackController(
         }
     }
 
+    /** Frames shown on a visible surface; null when there is no video track or surface to judge. */
+    private fun renderedVideoFrames(): Long? {
+        if (player.videoFormat == null || player.surfaceSize.width <= 0) return null
+        val counters = player.videoDecoderCounters ?: return null
+        counters.ensureUpdated()
+        return counters.renderedOutputBufferCount.toLong()
+    }
+
     /** After launch, wake or a lost connection, give Wi-Fi a moment to come back first. */
     private suspend fun awaitNetworkIfDown() {
         val gate = network ?: return
@@ -253,10 +291,20 @@ class StreamPlaybackController(
 
     fun retry() { if (key != null) restart() }
 
+    /**
+     * Left/Right in fullscreen: play the next or previous source of this channel, wrapping
+     * around; a channel with a single source reconnects it. Backups are looked up only now.
+     */
+    fun switchSource(forward: Boolean) {
+        if (key == null) return
+        restart(sourceStep = SourceStep(forward, activeReference, refs, remaining))
+    }
+
     /** [automatic]: an Unavailable retry, which keeps counting toward the retry window. */
     private fun restart(
         startupTune: Boolean = false,
         automatic: Boolean = false,
+        sourceStep: SourceStep? = null,
     ) {
         val id = ++generation
         job?.cancel()
@@ -283,8 +331,10 @@ class StreamPlaybackController(
         tried.clear()
         retryCount = 0
         wantsPlayback = true
+        manualSource = sourceStep != null
         clearPicture()
         mutableSourceAttempt.value = null
+        mutableCurrentSource.value = null
         mutablePicture.value = Picture.Connecting
         if (deferRetryIfPaused()) return
         startAttemptDeadline()
@@ -294,15 +344,31 @@ class StreamPlaybackController(
             try {
                 if (checkNetwork) awaitNetworkIfDown()
                 if (id != generation) return@launch
-                val found = referenceProvider?.invoke() ?: return@launch
+                val found =
+                    if (sourceStep != null && sourceStep.refs.isNotEmpty()) {
+                        PlaybackReferences(sourceStep.refs, sourceStep.remaining)
+                    } else {
+                        referenceProvider?.invoke() ?: return@launch
+                    }
                 if (id == generation) {
                     refs = found.initial.distinct()
                     remaining = found.remaining
-                    advance(id)
+                    if (sourceStep != null) stepFrom(id, sourceStep)
+                    if (id == generation) advance(id)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (id == generation) unavailable() }
         }
+    }
+
+    private suspend fun stepFrom(
+        id: Long,
+        step: SourceStep,
+    ) {
+        loadRemaining(id)
+        if (id != generation || refs.size <= 1) return
+        val from = refs.indexOf(step.from).coerceAtLeast(0)
+        refIndex = (from + if (step.forward) 1 else -1).mod(refs.size)
     }
 
     private suspend fun advance(id: Long) {
@@ -319,7 +385,7 @@ class StreamPlaybackController(
             }
             val ref = refs[refIndex++]
             activeReference = ref
-            if (refIndex > 1) mutableSourceAttempt.value = SourceAttempt(refIndex - 1, refs.size - 1)
+            if (refIndex > 1 && !manualSource) mutableSourceAttempt.value = SourceAttempt(refIndex - 1, refs.size - 1)
             val resolved = try { withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolver?.invoke(ref) }.orEmpty() }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -364,6 +430,11 @@ class StreamPlaybackController(
             lastPosition = 0L
             reachedReady = false
             healthySinceMs = 0L
+            frameStall.reset()
+            activeReference?.let { ref ->
+                mutableCurrentSource.value =
+                    CurrentSource(ref, refs.indexOf(ref) + 1, refs.size.takeIf { remaining == null }, candidate.title)
+            }
             if (keepPicture && mutableFirstFrame.value) {
                 mutableBuffering.value = true
             } else {
@@ -391,6 +462,7 @@ class StreamPlaybackController(
         if (deferRetryIfPaused()) return
         startAttemptDeadline()
         PerfMarks.mark("recover", reason)
+        manualSource = false
         val failure = RecoveryPolicy.classify(reason, httpStatus)
         if (mutableFirstFrame.value) mutableBuffering.value = true
         recovering = true
@@ -612,6 +684,7 @@ class StreamPlaybackController(
         cancelUnavailableRetry()
         key = null
         active = null
+        mutableCurrentSource.value = null
         remaining = null
         refs = emptyList()
         options = emptyList()

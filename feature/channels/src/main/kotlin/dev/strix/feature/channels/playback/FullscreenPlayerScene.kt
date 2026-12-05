@@ -101,6 +101,8 @@ fun FullscreenPlayerScene(
     onRetry: () -> Unit,
     onProgrammeInfo: () -> Unit,
     onChannelStep: (Boolean) -> Unit = {},
+    onSourceStep: (Boolean) -> Unit = {},
+    currentSource: StreamPlaybackController.CurrentSource? = null,
     onOptions: () -> Unit = {},
     /** Swallow the rest of this key press (its release lands on the menu that just opened). */
     onConsumeRelease: (Key) -> Unit = {},
@@ -294,6 +296,7 @@ fun FullscreenPlayerScene(
                                 true
                             }
                             Key.DirectionLeft, Key.DirectionRight -> {
+                                onSourceStep(event.key == Key.DirectionRight)
                                 showOverlay()
                                 true
                             }
@@ -316,7 +319,7 @@ fun FullscreenPlayerScene(
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
                 ) {
-                    PlayerOverlayContainer(channel = current, epg = epg)
+                    PlayerOverlayContainer(channel = current, epg = epg, source = currentSource)
                 }
             }
         }

@@ -128,6 +128,11 @@ internal fun TvMenu(
     val cycle by vm.cycle.collectAsStateWithLifecycle()
     val homeLists by vm.homeListVisibility.collectAsStateWithLifecycle()
     val lab by vm.playbackLab.collectAsStateWithLifecycle()
+    val warmupSeconds by vm.listWarmupSeconds.collectAsStateWithLifecycle()
+    var warmupText by remember { mutableStateOf(vm.listWarmupSeconds.value.toString()) }
+    var warmupMessage by remember { mutableStateOf<Int?>(null) }
+    val current by vm.currentSource.collectAsStateWithLifecycle()
+    val playingId by vm.playingChannelId.collectAsStateWithLifecycle()
     val epgEnabled by vm.epgEnabled.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val results by vm.addonResults.collectAsStateWithLifecycle()
@@ -292,6 +297,14 @@ internal fun TvMenu(
                     item { TvMenuRow(stringResource(R.string.menu_lab_stats), { vm.setPlaybackLab(lab.copy(statsOverlay = !lab.statsOverlay)) }, lab.statsOverlay) }
                     item { TvMenuRow(stringResource(R.string.menu_lab_surface), { vm.setPlaybackLab(lab.copy(surfaceView = !lab.surfaceView)) }, lab.surfaceView) }
                     item { TvMenuRow(stringResource(R.string.menu_lab_cushion), { vm.setPlaybackLab(lab.copy(gentleCushion = !lab.gentleCushion)) }, lab.gentleCushion) }
+                    item { Text(stringResource(R.string.menu_list_warmup, warmupSeconds), color = StrixPalette.OnBackground) }
+                    item {
+                        MenuField(warmupText, stringResource(R.string.menu_list_warmup_hint), { warmupText = it }) {
+                            hideKeyboard()
+                            warmupMessage = if (vm.setListWarmupSeconds(warmupText)) R.string.menu_list_warmup_saved else R.string.menu_list_warmup_invalid
+                        }
+                    }
+                    warmupMessage?.let { message -> item { Text(stringResource(message), color = StrixPalette.Muted) } }
                     item { TvSettingsHeading(stringResource(R.string.menu_sources_storage)) }
                     item { TvMenuRow(stringResource(R.string.menu_change_sources), onSource) }
                     item { TvMenuRow(stringResource(R.string.menu_manage_addons), { page = "Manage addons" }, modifier = Modifier.menuRow(20)) }
@@ -419,7 +432,9 @@ internal fun TvMenu(
                         if (sources.isEmpty()) item { Text(message, color = StrixPalette.Muted) }
                         items(sources.size, key = { "source:${sources[it].reference}" }) { index ->
                             val source = sources[index]
-                            TvMenuRow("${index + 1}. ${source.label}", {
+                            val playing = channel.id == playingId && source.reference == current?.reference
+                            val prefix = if (playing) "${stringResource(R.string.menu_now_playing)} · " else ""
+                            TvMenuRow("$prefix${index + 1}. ${source.label}", {
                                 chosenReference = source.reference
                                 page = "Streams"
                                 vm.loadStreams(channel, source.reference)

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Playback and remote controls
+
+- If a channel’s picture freezes while the stream keeps running, Strix treats it as a failed stream after about 8 seconds: it moves to the next source, or reconnects a channel that has only one. A provider that keeps sending the same still image cannot be detected this way.
+- In fullscreen on TV, Right plays the channel’s next source and Left the previous one. On a channel with a single source, either key reconnects it. Up, Down, CH+ and CH− still change channel.
+- The fullscreen banner shows which source is playing, for example “Source 2 of 3 · IPTV · example.com”, and the Sources page marks it “▶ Playing”. The phone player shows the same in its status line.
+
+### Playback lab (TV, Settings → Experimental)
+
+- Type how many seconds of settled fullscreen playback Strix waits before preparing the channel list (0–60, default 15).
+
 ## 0.9.0 — Playback recovery, quicker remote and a clearer TV look
 
 ### Playback and remote controls
